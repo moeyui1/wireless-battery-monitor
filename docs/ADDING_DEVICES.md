@@ -14,9 +14,18 @@
 
 ## 第 2 步：免编译本地验证（`devices.local.toml`）
 
-在 `hidbat.exe` 同目录（或 `%APPDATA%\hidbat\devices.toml`）新建 `devices.local.toml`，按协议类型添加条目即可直接用 `hidbat.exe --once --debug` 验证，无需重新编译。
+在 `hidbat.exe` 同目录（或 `%APPDATA%\hidbat\devices.toml`）新建 `devices.local.toml`，按协议类型添加条目即可直接验证，无需重新编译：
 
-### 情况 A：复用已有协议族（如 `razer90`、`mchose_qhw`）
+```powershell
+.\hidbat.exe --validate | Out-Host
+.\hidbat.exe --once --debug | Out-Host
+```
+
+托盘常驻时，修改完 `devices.local.toml` 后可直接右键托盘 → **「重新加载设备配置」** 立即生效（若 TOML 有错误，会通过系统通知直接提示错误内容）。
+
+> 向仓库贡献新品牌清单时，只需在 `devices/` 目录下新增 `<brand>.toml`，`build.rs` 会自动扫描并编译打包，**无需修改任何 Rust 代码**。
+
+### 情况 A：复用已有协议族（`razer90`、`mchose_qhw`、`logitech_hidpp`）
 
 ```toml
 [[devices]]
@@ -36,7 +45,7 @@ transaction_id = 0x1F
 
 ### 情况 B：零代码通用帧协议（`generic_frame`）
 
-适用于「发送固定请求帧 → 校验回复前缀 → 从固定偏移取电量字节」的常见 2.4G 外设：
+适用于「发送固定请求帧 → 可选 `sum8`/`xor8` 校验 → 校验回复前缀 → 从固定偏移取电量字节」的常见 2.4G 外设：
 
 ```toml
 [[devices]]
@@ -56,6 +65,15 @@ protocol = "generic_frame"
 mode = "output_input"           # "output_input"（默认）或 "feature"
 report_len = 64
 request_hex = "08 7D 72 02 00 01 07 01"
+# 可选请求/回复校验（"sum8" 或 "xor8"）：
+# request_checksum = "sum8"
+# request_checksum_start = 0
+# request_checksum_end = 19
+# request_checksum_offset = 19
+# reply_checksum = "sum8"
+# reply_checksum_start = 0
+# reply_checksum_end = 19
+# reply_checksum_offset = 19
 reply_prefix_hex = "72"
 reply_match_offset = 1
 battery_offset = 7

@@ -98,6 +98,18 @@ impl ProtocolDriver for Razer90Driver {
         AccessMode::FeatureOnly
     }
 
+    fn validate_spec(&self, spec: &DeviceSpec) -> Result<(), String> {
+        if let Some(val) = spec.params.get("transaction_id") {
+            let tx = val
+                .as_integer()
+                .ok_or_else(|| "razer90: params.transaction_id must be an integer".to_string())?;
+            if !(0..=255).contains(&tx) {
+                return Err("razer90: params.transaction_id must be in 0..=255".to_string());
+            }
+        }
+        Ok(())
+    }
+
     fn read_battery(
         &self,
         transport: &mut dyn HidTransport,

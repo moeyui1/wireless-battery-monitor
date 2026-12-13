@@ -28,6 +28,11 @@ impl MonitorEngine {
         }
     }
 
+    pub fn set_registry(&mut self, registry: DeviceRegistry) {
+        self.registry = registry;
+        self.cached_matches = None;
+    }
+
     pub fn poll_all(&mut self, debug: bool) -> Vec<DeviceSnapshot> {
         self.poll_with_rescan(debug, true)
     }

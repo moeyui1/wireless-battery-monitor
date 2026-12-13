@@ -1,0 +1,50 @@
+# Logitech LIGHTSPEED / HID++ 2.0 wireless receivers.
+# Uses read-only HID++ 2.0 feature discovery (0x1004 -> 0x1000 -> 0x1001).
+
+[[devices]]
+id = "logitech-lightspeed-c547"
+name = "Logitech LIGHTSPEED Mouse"
+kind = "mouse"
+vendor_id = 0x046D
+product_id = 0xC547
+usage_page = 0xFF00
+usage = 0x0002
+input_len = 20
+output_len = 20
+protocol = "logitech_hidpp"
+
+[devices.params]
+device_index = 1
+chemistry = "liion"
+
+[[devices]]
+id = "logitech-lightspeed-c53f"
+name = "Logitech G304 / G305"
+kind = "mouse"
+vendor_id = 0x046D
+product_id = 0xC53F
+usage_page = 0xFF00
+usage = 0x0002
+input_len = 20
+output_len = 20
+protocol = "logitech_hidpp"
+
+[devices.params]
+device_index = 1
+chemistry = "alkaline"
+
+[[devices]]
+id = "logitech-lightspeed-c539"
+name = "Logitech G Pro Wireless"
+kind = "mouse"
+vendor_id = 0x046D
+product_id = 0xC539
+usage_page = 0xFF00
+usage = 0x0002
+input_len = 20
+output_len = 20
+protocol = "logitech_hidpp"
+
+[devices.params]
+device_index = 1
+chemistry = "liion"

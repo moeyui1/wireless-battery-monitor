@@ -21,7 +21,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use tray::{
     TrayIcon, CMD_EXIT, CMD_INTERVAL_120, CMD_INTERVAL_30, CMD_INTERVAL_300, CMD_INTERVAL_60,
-    CMD_OPEN_FLYOUT, CMD_REFRESH_NOW, CMD_TOGGLE_AUTOSTART, CMD_TOGGLE_NOTIFY,
+    CMD_OPEN_FLYOUT, CMD_REFRESH_NOW, CMD_RELOAD_CONFIG, CMD_TOGGLE_AUTOSTART, CMD_TOGGLE_NOTIFY,
 };
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, WPARAM,
@@ -57,6 +57,7 @@ enum WorkerCmd {
         critical_threshold: u8,
         rescan_devices: bool,
     },
+    ReloadRegistry(DeviceRegistry),
     Shutdown,
 }
 
@@ -126,6 +127,16 @@ impl AppController {
         let next = !autostart::is_enabled();
         let _ = autostart::set_enabled(next);
         self.flyout.update(self.build_view_model());
+    }
+
+    fn reload_device_registry(&mut self) {
+        let (registry, report) = DeviceRegistry::load_with_diagnostics();
+        let _ = self.worker_tx.send(WorkerCmd::ReloadRegistry(registry));
+        if !report.errors.is_empty() {
+            let first = &report.errors[0];
+            self.tray.show_notification("设备配置存在错误", first, true);
+        }
+        self.trigger_poll(true);
     }
 
     fn toggle_flyout(&mut self) {
@@ -283,6 +294,9 @@ pub fn run_tray_app(debug: bool) -> Result<(), String> {
                             PostMessageW(hwnd_raw as HWND, WM_APP_POLL_DONE, 0, 0);
                         }
                     }
+                    WorkerCmd::ReloadRegistry(next_registry) => {
+                        engine.set_registry(next_registry);
+                    }
                     WorkerCmd::Shutdown => break,
                 }
             }
@@ -384,6 +398,7 @@ unsafe extern "system" fn controller_wndproc(
                     match cmd {
                         CMD_OPEN_FLYOUT => ctrl.open_flyout(),
                         CMD_REFRESH_NOW => ctrl.trigger_poll(true),
+                        CMD_RELOAD_CONFIG => ctrl.reload_device_registry(),
                         CMD_INTERVAL_30 => ctrl.set_poll_interval(30),
                         CMD_INTERVAL_60 => ctrl.set_poll_interval(60),
                         CMD_INTERVAL_120 => ctrl.set_poll_interval(120),

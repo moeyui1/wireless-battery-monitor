@@ -1,13 +1,11 @@
 use crate::hid::HidInterfaceInfo;
 use crate::model::DeviceKind;
+use crate::protocols::driver_for;
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-const BUILTIN_TOMLS: &[(&str, &str)] = &[
-    ("razer.toml", include_str!("../devices/razer.toml")),
-    ("mchose.toml", include_str!("../devices/mchose.toml")),
-];
+include!(concat!(env!("OUT_DIR"), "/builtin_devices.rs"));
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct DeviceSpec {
@@ -48,6 +46,20 @@ pub struct DeviceRegistry {
 pub struct MatchedDevice {
     pub spec: DeviceSpec,
     pub interface: HidInterfaceInfo,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ValidationReport {
+    pub sources: Vec<String>,
+    pub total_devices: usize,
+    pub warnings: Vec<String>,
+    pub errors: Vec<String>,
+}
+
+impl ValidationReport {
+    pub fn is_ok(&self) -> bool {
+        self.errors.is_empty()
+    }
 }
 
 impl DeviceSpec {
@@ -95,29 +107,52 @@ impl DeviceSpec {
 
 impl DeviceRegistry {
     pub fn load_default() -> Result<Self, String> {
+        let (registry, report) = Self::load_with_diagnostics();
+        for err in &report.errors {
+            eprintln!("warning: {err}");
+        }
+        if registry.specs.is_empty() && !report.errors.is_empty() {
+            return Err(report.errors.join("; "));
+        }
+        Ok(registry)
+    }
+
+    pub fn load_with_diagnostics() -> (Self, ValidationReport) {
         let mut by_id: HashMap<String, usize> = HashMap::new();
         let mut specs: Vec<DeviceSpec> = Vec::new();
+        let mut report = ValidationReport::default();
 
         for (name, content) in BUILTIN_TOMLS {
-            let parsed: DeviceFile =
-                toml::from_str(content).map_err(|err| format!("built-in {name}: {err}"))?;
-            merge_specs(&mut specs, &mut by_id, parsed.devices);
+            let source = format!("builtin:{name}");
+            report.sources.push(source.clone());
+            match toml::from_str::<DeviceFile>(content) {
+                Ok(parsed) => {
+                    let valid = validate_file_specs(&source, parsed.devices, &mut report);
+                    merge_specs(&mut specs, &mut by_id, valid);
+                }
+                Err(err) => report.errors.push(format!("{source}: {err}")),
+            }
         }
 
         for path in external_catalog_paths() {
             if path.is_file() {
-                if let Ok(content) = std::fs::read_to_string(&path) {
-                    match toml::from_str::<DeviceFile>(&content) {
-                        Ok(parsed) => merge_specs(&mut specs, &mut by_id, parsed.devices),
-                        Err(err) => {
-                            eprintln!("warning: ignoring invalid {}: {err}", path.display())
+                let source = path.display().to_string();
+                report.sources.push(source.clone());
+                match std::fs::read_to_string(&path) {
+                    Ok(content) => match toml::from_str::<DeviceFile>(&content) {
+                        Ok(parsed) => {
+                            let valid = validate_file_specs(&source, parsed.devices, &mut report);
+                            merge_specs(&mut specs, &mut by_id, valid);
                         }
-                    }
+                        Err(err) => report.errors.push(format!("{source}: {err}")),
+                    },
+                    Err(err) => report.errors.push(format!("{source}: {err}")),
                 }
             }
         }
 
-        Ok(Self { specs })
+        report.total_devices = specs.len();
+        (Self { specs }, report)
     }
 
     #[cfg(test)]
@@ -137,6 +172,58 @@ impl DeviceRegistry {
         }
         matched
     }
+}
+
+fn validate_file_specs(
+    source: &str,
+    incoming: Vec<DeviceSpec>,
+    report: &mut ValidationReport,
+) -> Vec<DeviceSpec> {
+    let mut seen_in_file = HashSet::new();
+    let mut valid = Vec::with_capacity(incoming.len());
+    for spec in incoming {
+        if spec.id.trim().is_empty() {
+            report
+                .errors
+                .push(format!("{source}: device entry has empty id"));
+            continue;
+        }
+        if !seen_in_file.insert(spec.id.clone()) {
+            report
+                .errors
+                .push(format!("{source}: duplicate device id '{}'", spec.id));
+            continue;
+        }
+        if spec.name.trim().is_empty() {
+            report
+                .errors
+                .push(format!("{source} [{}]: device name is empty", spec.id));
+            continue;
+        }
+        let Some(driver) = driver_for(&spec.protocol) else {
+            report.errors.push(format!(
+                "{source} [{}]: unknown protocol '{}'",
+                spec.id, spec.protocol
+            ));
+            continue;
+        };
+        if let Err(err) = driver.validate_spec(&spec) {
+            report.errors.push(format!("{source} [{}]: {err}", spec.id));
+            continue;
+        }
+        if spec.usage_page.is_none()
+            && spec.input_len.is_none()
+            && spec.output_len.is_none()
+            && spec.feature_len.is_none()
+        {
+            report.warnings.push(format!(
+                "{source} [{}]: no usage_page or report length filter; matching may be too broad",
+                spec.id
+            ));
+        }
+        valid.push(spec);
+    }
+    valid
 }
 
 fn merge_specs(
@@ -180,8 +267,18 @@ mod tests {
 
     #[test]
     fn builtin_catalog_loads_and_matches_known_devices() {
-        let registry = DeviceRegistry::load_default().expect("builtin catalog must parse");
-        assert!(registry.specs().len() >= 4);
+        let (registry, report) = DeviceRegistry::load_with_diagnostics();
+        assert!(
+            report.is_ok(),
+            "builtin catalog errors: {:?}",
+            report.errors
+        );
+        assert!(
+            report.warnings.is_empty(),
+            "warnings: {:?}",
+            report.warnings
+        );
+        assert!(registry.specs().len() >= 8);
 
         let mut merged = registry.specs().to_vec();
         let mut by_id: HashMap<String, usize> = merged
@@ -202,7 +299,11 @@ mod tests {
         )
         .expect("override toml");
         merge_specs(&mut merged, &mut by_id, override_file.devices);
-        assert_eq!(merged[0].name, "My Basilisk");
+        let overridden = merged
+            .iter()
+            .find(|item| item.id == "razer-basilisk-v3-pro-wireless")
+            .expect("overridden basilisk entry");
+        assert_eq!(overridden.name, "My Basilisk");
 
         let interfaces = vec![
             HidInterfaceInfo {
@@ -248,7 +349,41 @@ mod tests {
 
         let matched = registry.match_interfaces(&interfaces);
         assert_eq!(matched.len(), 2);
-        assert_eq!(matched[0].spec.id, "razer-basilisk-v3-pro-wireless");
-        assert_eq!(matched[1].spec.id, "mchose-g87-v3-24g");
+        assert!(matched
+            .iter()
+            .any(|item| item.spec.id == "razer-basilisk-v3-pro-wireless"));
+        assert!(matched
+            .iter()
+            .any(|item| item.spec.id == "mchose-g87-v3-24g"));
+    }
+
+    #[test]
+    fn validator_catches_unknown_protocol_and_bad_params() {
+        let parsed: DeviceFile = toml::from_str(
+            r#"
+            [[devices]]
+            id = "bad-proto"
+            name = "Bad Proto"
+            kind = "mouse"
+            vendor_id = 0x1111
+            product_id = 0x2222
+            usage_page = 0xFF00
+            protocol = "nonexistent"
+
+            [[devices]]
+            id = "bad-frame"
+            name = "Bad Frame"
+            kind = "mouse"
+            vendor_id = 0x1111
+            product_id = 0x2223
+            usage_page = 0xFF00
+            protocol = "generic_frame"
+            "#,
+        )
+        .expect("toml syntax");
+        let mut report = ValidationReport::default();
+        let valid = validate_file_specs("test.toml", parsed.devices, &mut report);
+        assert!(valid.is_empty());
+        assert_eq!(report.errors.len(), 2);
     }
 }

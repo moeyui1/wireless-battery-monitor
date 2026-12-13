@@ -23,6 +23,7 @@ pub const TRAY_ICON_ID: u32 = 1;
 
 pub const CMD_OPEN_FLYOUT: u32 = 1001;
 pub const CMD_REFRESH_NOW: u32 = 1002;
+pub const CMD_RELOAD_CONFIG: u32 = 1003;
 pub const CMD_INTERVAL_30: u32 = 1010;
 pub const CMD_INTERVAL_60: u32 = 1011;
 pub const CMD_INTERVAL_120: u32 = 1012;
@@ -178,6 +179,7 @@ impl TrayIcon {
             let interval_menu = CreatePopupMenu();
             append_item(menu, CMD_OPEN_FLYOUT, "打开电量面板", false);
             append_item(menu, CMD_REFRESH_NOW, "立即刷新", false);
+            append_item(menu, CMD_RELOAD_CONFIG, "重新加载设备配置", false);
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
 
             if !interval_menu.is_null() {

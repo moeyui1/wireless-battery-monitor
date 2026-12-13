@@ -20,6 +20,7 @@
 | MCHOSE G87 V3 (2.4G) | 键盘 | `3837:1015` | `mchose_qhw` | 真机已验证 |
 | Razer Basilisk V3 Pro (Wired) / Viper V2 Pro / DeathAdder V3 Pro | 鼠标 | `1532:00AA` / `00A6` / `00B7` | `razer90` | 同协议族 TOML 定义 |
 | MCHOSE K87 V3 / G98 V3 (2.4G) | 键盘 | `3837:1015` | `mchose_qhw` | 同协议族 TOML 定义 |
+| Logitech LIGHTSPEED (`C547` / `C53F` / `C539`) | 鼠标 | `046D:C547` 等 | `logitech_hidpp` | HID++ 2.0 协议族 + 模拟报文单测 |
 | MCHOSE X9 (2.4G) | 耳机 | `3837:6045` | `generic_frame` | 零代码 TOML 定义 + 模拟报文单测 |
 
 想为你的外设添加支持？查看 [docs/ADDING_DEVICES.md](docs/ADDING_DEVICES.md)。
@@ -43,6 +44,9 @@
 
 # 只读扫描本机所有 HID 接口（适配新设备或提 Issue 时使用）
 .\hidbat.exe --scan | Out-Host
+
+# 校验内置及本地自定义 devices.local.toml 配置语法与参数
+.\hidbat.exe --validate | Out-Host
 
 # 打印原始收发帧用于协议调试
 .\hidbat.exe --once --debug | Out-Host

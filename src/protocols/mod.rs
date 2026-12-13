@@ -1,4 +1,5 @@
 pub mod generic_frame;
+pub mod logitech_hidpp;
 pub mod mchose_qhw;
 pub mod razer90;
 
@@ -9,6 +10,9 @@ use crate::registry::DeviceSpec;
 pub trait ProtocolDriver: Send + Sync {
     fn name(&self) -> &'static str;
     fn access_mode(&self, spec: &DeviceSpec) -> AccessMode;
+    fn validate_spec(&self, _spec: &DeviceSpec) -> Result<(), String> {
+        Ok(())
+    }
     fn read_battery(
         &self,
         transport: &mut dyn HidTransport,
@@ -20,6 +24,7 @@ pub trait ProtocolDriver: Send + Sync {
 const ALL_DRIVERS: &[&'static dyn ProtocolDriver] = &[
     &razer90::Razer90Driver,
     &mchose_qhw::MchoseQhwDriver,
+    &logitech_hidpp::LogitechHidppDriver,
     &generic_frame::GenericFrameDriver,
 ];
 

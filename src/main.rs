@@ -36,7 +36,7 @@ fn main() {
     let cli_mode = args.iter().any(|arg| {
         matches!(
             arg.as_str(),
-            "--help" | "-h" | "--version" | "-V" | "--scan" | "--once"
+            "--help" | "-h" | "--version" | "-V" | "--scan" | "--once" | "--validate"
         )
     });
 
@@ -57,6 +57,11 @@ fn main() {
 
     if args.iter().any(|arg| arg == "--scan") {
         run_scan(json);
+        return;
+    }
+
+    if args.iter().any(|arg| arg == "--validate") {
+        run_validate();
         return;
     }
 
@@ -83,7 +88,29 @@ fn print_help() {
     println!(
         "  hidbat --scan         Enumerate all HID interfaces (read-only, for adding devices)"
     );
+    println!("  hidbat --validate     Validate built-in and local device TOML catalogs");
     println!("  hidbat --debug        Print raw TX/RX frames to stderr");
+}
+
+fn run_validate() {
+    let (_registry, report) = DeviceRegistry::load_with_diagnostics();
+    println!(
+        "Checked {} catalog(s), {} valid device definition(s).",
+        report.sources.len(),
+        report.total_devices
+    );
+    for src in &report.sources {
+        println!("  source: {src}");
+    }
+    for warn in &report.warnings {
+        println!("  [WARN] {warn}");
+    }
+    for err in &report.errors {
+        eprintln!("  [ERR]  {err}");
+    }
+    if !report.is_ok() {
+        std::process::exit(1);
+    }
 }
 
 fn run_scan(as_json: bool) {

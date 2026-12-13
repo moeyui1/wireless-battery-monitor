@@ -20,5 +20,7 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Unit tests
         run: cargo test --verbose
+      - name: Validate device catalogs
+        run: cargo run -- --validate
       - name: Build release binary
         run: cargo build --release --verbose
