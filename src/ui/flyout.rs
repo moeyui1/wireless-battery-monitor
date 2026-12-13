@@ -42,7 +42,7 @@ pub const WM_APP_FLYOUT_APPLY_UPDATE: u32 = 0x8000 + 25;
 const LOGICAL_WIDTH: f32 = 348.0;
 const HEADER_H: f32 = 46.0;
 const FOOTER_H: f32 = 44.0;
-const CARD_H: f32 = 74.0;
+const CARD_H: f32 = 64.0;
 const CARD_GAP: f32 = 8.0;
 const UPDATE_BAR_H: f32 = 38.0;
 const PAD_X: f32 = 14.0;
@@ -564,22 +564,29 @@ fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f3
         p.text_primary,
     );
 
-    let online_count = state.view.snapshots.iter().filter(|d| d.is_live()).count();
+    let now = now_epoch_secs();
+    let latest_ts = state
+        .view
+        .snapshots
+        .iter()
+        .map(|d| d.updated_at)
+        .max()
+        .unwrap_or(0);
     let badge_text = if state.view.is_refreshing {
-        lang.refreshing().to_string()
-    } else if state.view.snapshots.is_empty() {
-        lang.no_devices_badge().to_string()
+        Some(lang.refreshing().to_string())
     } else {
-        lang.online_badge(online_count, state.view.snapshots.len())
+        lang.format_stale_age(now, latest_ts)
     };
-    canvas.draw_text(
-        &badge_text,
-        BoxRect::new(pad_x + title_w + 4.0 * s, 13.0 * s, 116.0 * s, 22.0 * s),
-        11.5 * s,
-        false,
-        HAlign::Left,
-        p.text_secondary,
-    );
+    if let Some(badge) = badge_text {
+        canvas.draw_text(
+            &badge,
+            BoxRect::new(pad_x + title_w + 4.0 * s, 13.0 * s, 116.0 * s, 22.0 * s),
+            11.5 * s,
+            false,
+            HAlign::Left,
+            p.text_secondary,
+        );
+    }
 
     let ref_btn_w = 30.0 * s;
     let ref_btn_h = 30.0 * s;
@@ -652,7 +659,6 @@ fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f3
         );
         cursor_y += empty_h + CARD_GAP * s;
     } else {
-        let now = now_epoch_secs();
         for snap in state.view.snapshots.iter().take(10) {
             draw_device_card(
                 canvas,
@@ -661,7 +667,6 @@ fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f3
                 s,
                 &p,
                 lang,
-                now,
             );
             cursor_y += (CARD_H + CARD_GAP) * s;
         }
@@ -817,7 +822,6 @@ fn draw_device_card(
     s: f32,
     p: &Palette,
     lang: Lang,
-    now: u64,
 ) {
     let (x, y, w, h) = (rect.x, rect.y, rect.w, rect.h);
     canvas.fill_rounded_rect(x, y, w, h, 8.0 * s, p.card_bg);
@@ -857,16 +861,19 @@ fn draw_device_card(
     let content_x = badge_x + badge_sz + 12.0 * s;
     let content_w = w - (content_x - x) - 14.0 * s;
 
+    let status_text = lang.device_status_text(snap);
+    let has_status = !status_text.is_empty();
+    let (name_y, pct_y, bar_y) = if has_status {
+        (y + 7.0 * s, y + 6.0 * s, y + 32.0 * s)
+    } else {
+        (y + 13.0 * s, y + 12.0 * s, y + 41.0 * s)
+    };
+
     // Row 1: Device name + right-aligned percentage
     let pct_w = 56.0 * s;
     canvas.draw_text(
         &snap.name,
-        BoxRect::new(
-            content_x,
-            y + 10.0 * s,
-            content_w - pct_w - 4.0 * s,
-            21.0 * s,
-        ),
+        BoxRect::new(content_x, name_y, content_w - pct_w - 4.0 * s, 21.0 * s),
         13.2 * s,
         true,
         HAlign::Left,
@@ -879,7 +886,7 @@ fn draw_device_card(
     };
     canvas.draw_text(
         &pct_str,
-        BoxRect::new(content_x + content_w - pct_w, y + 9.0 * s, pct_w, 22.0 * s),
+        BoxRect::new(content_x + content_w - pct_w, pct_y, pct_w, 22.0 * s),
         15.0 * s,
         true,
         HAlign::Right,
@@ -887,7 +894,6 @@ fn draw_device_card(
     );
 
     // Row 2: Pill progress bar
-    let bar_y = y + 38.0 * s;
     let bar_h = 4.5 * s;
     let is_charging = matches!(snap.reading.charge, ChargeState::Charging);
     let bolt_sz = 12.0 * s;
@@ -913,11 +919,8 @@ fn draw_device_card(
         canvas.draw_bolt_icon(bolt_x, bolt_y, bolt_sz, p.accent_charging);
     }
 
-    // Row 3: Status caption + relative update time
-    let status_y = y + 48.0 * s;
-    let time_w = 64.0 * s;
-    let status_text = lang.device_status_text(snap);
-    if !status_text.is_empty() {
+    // Row 3: Status caption (charging / sleeping / offline only)
+    if has_status {
         let status_color = if is_charging {
             p.accent_charging
         } else {
@@ -925,22 +928,13 @@ fn draw_device_card(
         };
         canvas.draw_text(
             &status_text,
-            BoxRect::new(content_x, status_y, content_w - time_w, 18.0 * s),
+            BoxRect::new(content_x, y + 41.0 * s, content_w, 16.0 * s),
             11.0 * s,
             false,
             HAlign::Left,
             status_color,
         );
     }
-    let ago = lang.format_relative_time(now, snap.updated_at);
-    canvas.draw_text(
-        &ago,
-        BoxRect::new(content_x + content_w - time_w, status_y, time_w, 18.0 * s),
-        10.5 * s,
-        false,
-        HAlign::Right,
-        p.text_muted,
-    );
 }
 
 fn to_wide(text: &str) -> Vec<u16> {

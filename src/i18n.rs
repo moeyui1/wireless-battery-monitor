@@ -39,20 +39,6 @@ impl Lang {
         }
     }
 
-    pub fn no_devices_badge(self) -> &'static str {
-        match self {
-            Self::Zh => "无设备",
-            Self::En => "No devices",
-        }
-    }
-
-    pub fn online_badge(self, online: usize, total: usize) -> String {
-        match self {
-            Self::Zh => format!("{online}/{total} 在线"),
-            Self::En => format!("{online}/{total} online"),
-        }
-    }
-
     pub fn empty_title(self) -> &'static str {
         match self {
             Self::Zh => "未检测到已适配的无线外设",
@@ -93,38 +79,30 @@ impl Lang {
         }
     }
 
-    pub fn format_relative_time(self, now: u64, ts: u64) -> String {
+    pub fn format_stale_age(self, now: u64, ts: u64) -> Option<String> {
         if ts == 0 || now <= ts {
-            return match self {
-                Self::Zh => "刚刚".to_string(),
-                Self::En => "Just now".to_string(),
-            };
+            return None;
         }
         let diff = now - ts;
-        match self {
+        if diff < 60 {
+            return None;
+        }
+        Some(match self {
             Self::Zh => {
-                if diff < 15 {
-                    "刚刚".to_string()
-                } else if diff < 60 {
-                    format!("{diff} 秒前")
-                } else if diff < 3600 {
+                if diff < 3600 {
                     format!("{} 分钟前", diff / 60)
                 } else {
                     format!("{} 小时前", diff / 3600)
                 }
             }
             Self::En => {
-                if diff < 15 {
-                    "Just now".to_string()
-                } else if diff < 60 {
-                    format!("{diff}s ago")
-                } else if diff < 3600 {
+                if diff < 3600 {
                     format!("{}m ago", diff / 60)
                 } else {
                     format!("{}h ago", diff / 3600)
                 }
             }
-        }
+        })
     }
 
     pub fn device_kind_label(self, kind: DeviceKind) -> &'static str {
@@ -465,4 +443,27 @@ fn detect_system_lang() -> Lang {
 #[cfg(not(windows))]
 fn detect_system_lang() -> Lang {
     Lang::En
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_age_hides_under_one_minute() {
+        assert_eq!(Lang::Zh.format_stale_age(1000, 1000), None);
+        assert_eq!(Lang::Zh.format_stale_age(1059, 1000), None);
+        assert_eq!(
+            Lang::Zh.format_stale_age(1060, 1000).as_deref(),
+            Some("1 分钟前")
+        );
+        assert_eq!(
+            Lang::En.format_stale_age(1300, 1000).as_deref(),
+            Some("5m ago")
+        );
+        assert_eq!(
+            Lang::En.format_stale_age(4600, 1000).as_deref(),
+            Some("1h ago")
+        );
+    }
 }
