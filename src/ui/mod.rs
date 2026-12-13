@@ -5,9 +5,9 @@ mod theme;
 mod tray;
 
 use crate::autostart;
-use crate::config::{AppConfig, CapsuleAnchor, DisplayMode};
+use crate::config::{AppConfig, CapsuleAnchor, DeviceSortOrder, DisplayMode};
 use crate::i18n::{Lang, LanguagePref};
-use crate::model::DeviceSnapshot;
+use crate::model::{sort_snapshots, DeviceSnapshot};
 use crate::monitor::{AlertEvent, MonitorEngine};
 use crate::registry::DeviceRegistry;
 use crate::updater::{self, ApplyOutcome, ReleaseInfo};
@@ -29,8 +29,8 @@ use tray::{
     TrayIcon, CMD_CHECK_OR_APPLY_UPDATE, CMD_EXIT, CMD_INTERVAL_120, CMD_INTERVAL_300,
     CMD_INTERVAL_60, CMD_INTERVAL_600, CMD_LANG_AUTO, CMD_LANG_EN, CMD_LANG_ZH,
     CMD_MODE_CAPSULE_LEFT, CMD_MODE_CAPSULE_TRAY, CMD_MODE_TRAY, CMD_OPEN_FLYOUT, CMD_REFRESH_NOW,
-    CMD_RELOAD_CONFIG, CMD_TOGGLE_AUTOSTART, CMD_TOGGLE_AUTO_UPDATE, CMD_TOGGLE_BLUETOOTH,
-    CMD_TOGGLE_NOTIFY, CMD_TOGGLE_PAUSE_FULLSCREEN,
+    CMD_RELOAD_CONFIG, CMD_SORT_CATEGORY, CMD_SORT_LOWEST, CMD_TOGGLE_AUTOSTART,
+    CMD_TOGGLE_AUTO_UPDATE, CMD_TOGGLE_BLUETOOTH, CMD_TOGGLE_NOTIFY, CMD_TOGGLE_PAUSE_FULLSCREEN,
 };
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM,
@@ -256,6 +256,22 @@ impl AppController {
         self.flyout.update(self.build_view_model());
     }
 
+    fn set_sort_order(&mut self, order: DeviceSortOrder) {
+        if self.config.sort_order == order {
+            return;
+        }
+        self.config.sort_order = order;
+        let _ = self.config.save();
+        sort_snapshots(&mut self.snapshots, order);
+        let pill_status = self.pill.update_snapshots(self.snapshots.clone());
+        self.reconcile_pill_status(pill_status);
+        if self.wants_tray_icon() {
+            let dpi = unsafe { GetDpiForSystem().max(96) };
+            self.tray.add_or_update(&self.snapshots, dpi, self.lang());
+        }
+        self.flyout.update(self.build_view_model());
+    }
+
     fn trigger_update_check(&mut self, manual: bool) {
         if self.update_check_in_flight || self.update_apply_in_flight {
             return;
@@ -473,6 +489,8 @@ impl AppController {
             CMD_MODE_CAPSULE_TRAY => self.set_capsule_mode(CapsuleAnchor::TrayLeft),
             CMD_MODE_CAPSULE_LEFT => self.set_capsule_mode(CapsuleAnchor::TaskbarLeft),
             CMD_MODE_TRAY => self.set_tray_mode(),
+            CMD_SORT_CATEGORY => self.set_sort_order(DeviceSortOrder::Category),
+            CMD_SORT_LOWEST => self.set_sort_order(DeviceSortOrder::LowestBattery),
             CMD_TOGGLE_BLUETOOTH => {
                 self.config.monitor_bluetooth = !self.config.monitor_bluetooth;
                 let _ = self.config.save();
@@ -503,10 +521,11 @@ impl AppController {
 
     fn on_poll_done(&mut self) {
         self.is_refreshing = false;
-        let (snapshots, alerts) = {
+        let (mut snapshots, alerts) = {
             let mut guard = self.shared.lock().unwrap_or_else(|e| e.into_inner());
             (guard.snapshots.clone(), std::mem::take(&mut guard.alerts))
         };
+        sort_snapshots(&mut snapshots, self.config.sort_order);
         self.snapshots = snapshots;
 
         let dpi = unsafe { GetDpiForSystem().max(96) };

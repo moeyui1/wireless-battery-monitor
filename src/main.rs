@@ -16,6 +16,7 @@ mod updater;
 use crate::config::AppConfig;
 use crate::hid::win32::enumerate_hid;
 use crate::i18n::Lang;
+use crate::model::sort_snapshots;
 use crate::monitor::MonitorEngine;
 use crate::registry::DeviceRegistry;
 use std::collections::BTreeMap;
@@ -194,8 +195,10 @@ fn run_once(as_json: bool, debug: bool, include_bluetooth: bool) {
             std::process::exit(1);
         }
     };
+    let config = AppConfig::load();
     let mut engine = MonitorEngine::new(registry);
-    let snapshots = engine.poll_all(debug, include_bluetooth);
+    let mut snapshots = engine.poll_all(debug, include_bluetooth);
+    sort_snapshots(&mut snapshots, config.sort_order);
 
     if as_json {
         println!(
@@ -210,8 +213,8 @@ fn run_once(as_json: bool, debug: bool, include_bluetooth: bool) {
         return;
     }
 
+    let lang = Lang::resolve(config.language);
     for snap in &snapshots {
-        let lang = Lang::resolve(AppConfig::load().language);
         let pct = snap
             .reading
             .percent

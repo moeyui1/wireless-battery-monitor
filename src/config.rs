@@ -19,6 +19,14 @@ pub enum CapsuleAnchor {
     TaskbarLeft,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceSortOrder {
+    #[default]
+    Category,
+    LowestBattery,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     #[serde(default = "default_poll_interval")]
@@ -35,6 +43,8 @@ pub struct AppConfig {
     pub display_mode: DisplayMode,
     #[serde(default)]
     pub capsule_anchor: CapsuleAnchor,
+    #[serde(default)]
+    pub sort_order: DeviceSortOrder,
     #[serde(default)]
     pub language: LanguagePref,
     #[serde(default = "default_low_threshold")]
@@ -69,6 +79,7 @@ impl Default for AppConfig {
             auto_check_updates: true,
             display_mode: DisplayMode::Capsule,
             capsule_anchor: CapsuleAnchor::TrayLeft,
+            sort_order: DeviceSortOrder::Category,
             language: LanguagePref::Auto,
             low_battery_threshold: default_low_threshold(),
             critical_battery_threshold: default_critical_threshold(),

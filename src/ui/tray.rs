@@ -1,6 +1,6 @@
 use super::gdiplus::{render_rgba_icon, BoxRect, Canvas};
 use super::theme::{is_taskbar_light_theme, Palette};
-use crate::config::{AppConfig, CapsuleAnchor, DisplayMode};
+use crate::config::{AppConfig, CapsuleAnchor, DeviceSortOrder, DisplayMode};
 use crate::i18n::{Lang, LanguagePref};
 use crate::model::{ChargeState, DeviceSnapshot, ReadStatus};
 use std::ffi::OsStr;
@@ -36,6 +36,8 @@ pub const CMD_LANG_ZH: u32 = 1017;
 pub const CMD_MODE_CAPSULE_TRAY: u32 = 1018;
 pub const CMD_MODE_TRAY: u32 = 1019;
 pub const CMD_MODE_CAPSULE_LEFT: u32 = 1025;
+pub const CMD_SORT_CATEGORY: u32 = 1027;
+pub const CMD_SORT_LOWEST: u32 = 1028;
 pub const CMD_TOGGLE_NOTIFY: u32 = 1020;
 pub const CMD_TOGGLE_AUTOSTART: u32 = 1021;
 pub const CMD_TOGGLE_PAUSE_FULLSCREEN: u32 = 1022;
@@ -226,6 +228,7 @@ impl TrayIcon {
             let interval_menu = CreatePopupMenu();
             let lang_menu = CreatePopupMenu();
             let mode_menu = CreatePopupMenu();
+            let sort_menu = CreatePopupMenu();
             append_item(menu, CMD_OPEN_FLYOUT, lang.menu_open_panel(), false);
             append_item(menu, CMD_REFRESH_NOW, lang.menu_refresh(), false);
             append_item(menu, CMD_RELOAD_CONFIG, lang.menu_reload_config(), false);
@@ -256,6 +259,23 @@ impl TrayIcon {
                 );
                 let mode_label = to_wide(lang.menu_display_mode());
                 AppendMenuW(menu, MF_POPUP, mode_menu as usize, mode_label.as_ptr());
+            }
+
+            if !sort_menu.is_null() {
+                append_item(
+                    sort_menu,
+                    CMD_SORT_CATEGORY,
+                    lang.menu_sort_category(),
+                    config.sort_order == DeviceSortOrder::Category,
+                );
+                append_item(
+                    sort_menu,
+                    CMD_SORT_LOWEST,
+                    lang.menu_sort_lowest(),
+                    config.sort_order == DeviceSortOrder::LowestBattery,
+                );
+                let sort_label = to_wide(lang.menu_sort_order());
+                AppendMenuW(menu, MF_POPUP, sort_menu as usize, sort_label.as_ptr());
             }
 
             if !interval_menu.is_null() {

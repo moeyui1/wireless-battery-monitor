@@ -20,7 +20,7 @@ A lightweight, zero-runtime-dependency Windows 10/11 battery monitor for **2.4G 
 ## Features
 
 - **Two Display Modes + Native Win11 Acrylic Flyout**:
-  - **Taskbar Capsule (Default)**: A clean translucent pill displaying stacked horizontal battery bars (1–3 devices in a compact single column, 4–8 devices in an adaptive two-column grid), configurable between **Left of Tray** and **Taskbar Left** presets, with adaptive DPI/taskbar-height sizing, auto-hide tracking, fullscreen hiding, and automatic tray fallback on vertical taskbars.
+  - **Taskbar Capsule (Default)**: A clean translucent pill displaying up to 6 stacked horizontal battery bars (1–3 devices in a compact single column, 4–6 devices in a crisp two-column grid; additional devices remain visible in the flyout), configurable between **Left of Tray** and **Taskbar Left** presets, with adaptive DPI/taskbar-height sizing, auto-hide tracking, fullscreen hiding, and automatic tray fallback on vertical taskbars.
   - **System Tray Icon**: Switch anytime via right-click → **Display Mode** to a single compact multi-bar tray icon with hover summary.
   - Left-clicking either opens a frosted Win11 Acrylic (`DWMSBT_TRANSIENTWINDOW`) flyout synced live with your Windows shell theme and accent palette.
 - **Bilingual UI (English / 简体中文)**: Automatically follows your Windows UI language and can be switched live anytime from the tray menu (`Auto / English / 简体中文`).
@@ -44,7 +44,7 @@ Want to add your mouse, keyboard, or headset? Read **[docs/ADDING_DEVICES.md](do
 
 1. Download `wireless-battery-monitor.exe` from [Releases](https://github.com/moeyui1/wireless-battery-monitor/releases) (or build from source below).
 2. Double-click `wireless-battery-monitor.exe` — it runs directly in the system tray with no console window.
-3. **Left-click** the taskbar capsule (or tray icon) to open/close the flyout; **right-click** to switch **Display Mode (Taskbar Capsule: Left of Tray / Taskbar Left, or System Tray Icon)**, Refresh, Reload Device Config, Check for Updates, Poll Interval (`1 / 2 / 5 / 10 min`), Language (`Auto / English / 简体中文`), Bluetooth Monitoring, Pause in Fullscreen, Check Updates on Open, Low-Battery Alerts (`20%` / `10%`), and Launch at Startup.
+3. **Left-click** the taskbar capsule (or tray icon) to open/close the flyout; **right-click** to switch **Display Mode (Taskbar Capsule: Left of Tray / Taskbar Left, or System Tray Icon)**, **Sort Devices (By Type: Mouse / Keyboard / Headset / Gamepad, or Lowest Battery First)**, Refresh, Reload Device Config, Check for Updates, Poll Interval (`1 / 2 / 5 / 10 min`), Language (`Auto / English / 简体中文`), Bluetooth Monitoring, Pause in Fullscreen, Check Updates on Open, Low-Battery Alerts (`20%` / `10%`), and Launch at Startup.
 
 ### CLI & Diagnostic Mode
 

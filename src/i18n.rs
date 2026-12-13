@@ -304,6 +304,27 @@ impl Lang {
         }
     }
 
+    pub fn menu_sort_order(self) -> &'static str {
+        match self {
+            Self::Zh => "设备排序",
+            Self::En => "Sort Devices",
+        }
+    }
+
+    pub fn menu_sort_category(self) -> &'static str {
+        match self {
+            Self::Zh => "按类型（鼠标/键盘/耳机/手柄）",
+            Self::En => "By Type (Mouse / Keyboard / Headset / Gamepad)",
+        }
+    }
+
+    pub fn menu_sort_lowest(self) -> &'static str {
+        match self {
+            Self::Zh => "低电量优先",
+            Self::En => "Lowest Battery First",
+        }
+    }
+
     pub fn menu_pause_fullscreen(self) -> &'static str {
         match self {
             Self::Zh => "全屏时暂停轮询",
