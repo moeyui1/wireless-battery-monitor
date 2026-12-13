@@ -1,7 +1,7 @@
 use crate::hid::win32::{enumerate_hid, DeviceMutexGuard, Win32HidTransport};
 use crate::model::{now_epoch_secs, BatteryReading, ChargeState, DeviceSnapshot, ReadStatus};
 use crate::protocols::driver_for;
-use crate::registry::DeviceRegistry;
+use crate::registry::{DeviceRegistry, MatchedDevice};
 use std::collections::HashMap;
 
 #[derive(Debug, Clone)]
@@ -13,6 +13,7 @@ pub struct AlertEvent {
 
 pub struct MonitorEngine {
     registry: DeviceRegistry,
+    cached_matches: Option<Vec<MatchedDevice>>,
     last_good: HashMap<String, (u8, u64)>,
     notified_tier: HashMap<String, u8>,
 }
@@ -21,16 +22,28 @@ impl MonitorEngine {
     pub fn new(registry: DeviceRegistry) -> Self {
         Self {
             registry,
+            cached_matches: None,
             last_good: HashMap::new(),
             notified_tier: HashMap::new(),
         }
     }
 
     pub fn poll_all(&mut self, debug: bool) -> Vec<DeviceSnapshot> {
-        let interfaces = enumerate_hid();
-        let matched = self.registry.match_interfaces(&interfaces);
+        self.poll_with_rescan(debug, true)
+    }
+
+    pub fn poll_with_rescan(&mut self, debug: bool, force_rescan: bool) -> Vec<DeviceSnapshot> {
+        let mut did_rescan = false;
+        if force_rescan || self.cached_matches.as_ref().is_none_or(Vec::is_empty) {
+            let interfaces = enumerate_hid();
+            self.cached_matches = Some(self.registry.match_interfaces(&interfaces));
+            did_rescan = true;
+        }
+
+        let matched = self.cached_matches.clone().unwrap_or_default();
         let now = now_epoch_secs();
         let mut snapshots = Vec::with_capacity(matched.len());
+        let mut had_transport_open_error = false;
 
         for item in matched {
             let spec = &item.spec;
@@ -50,7 +63,10 @@ impl MonitorEngine {
                         };
                     match Win32HidTransport::open(&item.interface.path, driver.access_mode(spec)) {
                         Ok(mut transport) => driver.read_battery(&mut transport, spec, debug),
-                        Err(err) => BatteryReading::error(err),
+                        Err(err) => {
+                            had_transport_open_error = true;
+                            BatteryReading::error(err)
+                        }
                     }
                 }
                 None => BatteryReading::error(format!("unknown protocol '{}'", spec.protocol)),
@@ -63,6 +79,11 @@ impl MonitorEngine {
             }
 
             snapshots.push(self.build_snapshot(spec, reading, now));
+        }
+
+        if had_transport_open_error && !did_rescan {
+            self.cached_matches = None;
+            return self.poll_with_rescan(debug, true);
         }
 
         snapshots

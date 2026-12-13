@@ -35,6 +35,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 pub const WM_APP_FLYOUT_REFRESH: u32 = 0x8000 + 21;
 pub const WM_APP_FLYOUT_CYCLE_INTERVAL: u32 = 0x8000 + 22;
 pub const WM_APP_FLYOUT_TOGGLE_AUTOSTART: u32 = 0x8000 + 23;
+pub const WM_APP_FLYOUT_HIDDEN: u32 = 0x8000 + 24;
 
 const LOGICAL_WIDTH: f32 = 348.0;
 const HEADER_H: f32 = 46.0;
@@ -367,6 +368,7 @@ unsafe extern "system" fn flyout_wndproc(
                 state.last_hidden_at = Some(Instant::now());
                 state.hover = HoverTarget::None;
                 state.tracking_mouse = false;
+                PostMessageW(state.owner_hwnd, WM_APP_FLYOUT_HIDDEN, 0, 0);
             }
             0
         }
@@ -374,6 +376,7 @@ unsafe extern "system" fn flyout_wndproc(
             if wparam as u16 == VK_ESCAPE {
                 ShowWindow(hwnd, SW_HIDE);
                 state.last_hidden_at = Some(Instant::now());
+                PostMessageW(state.owner_hwnd, WM_APP_FLYOUT_HIDDEN, 0, 0);
             }
             0
         }

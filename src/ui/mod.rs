@@ -9,8 +9,8 @@ use crate::model::DeviceSnapshot;
 use crate::monitor::{AlertEvent, MonitorEngine};
 use crate::registry::DeviceRegistry;
 use flyout::{
-    FlyoutViewModel, FlyoutWindow, WM_APP_FLYOUT_CYCLE_INTERVAL, WM_APP_FLYOUT_REFRESH,
-    WM_APP_FLYOUT_TOGGLE_AUTOSTART,
+    FlyoutViewModel, FlyoutWindow, WM_APP_FLYOUT_CYCLE_INTERVAL, WM_APP_FLYOUT_HIDDEN,
+    WM_APP_FLYOUT_REFRESH, WM_APP_FLYOUT_TOGGLE_AUTOSTART,
 };
 use gdiplus::GdiPlusSession;
 use std::ffi::OsStr;
@@ -27,7 +27,11 @@ use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, WPARAM,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::Win32::System::Threading::{
+    CreateMutexW, GetCurrentProcess, GetCurrentThread, SetProcessWorkingSetSize,
+    SetThreadInformation, ThreadPowerThrottling, THREAD_POWER_THROTTLING_CURRENT_VERSION,
+    THREAD_POWER_THROTTLING_EXECUTION_SPEED, THREAD_POWER_THROTTLING_STATE,
+};
 use windows_sys::Win32::UI::HiDpi::{
     GetDpiForSystem, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
@@ -51,6 +55,7 @@ enum WorkerCmd {
     Poll {
         low_threshold: u8,
         critical_threshold: u8,
+        rescan_devices: bool,
     },
     Shutdown,
 }
@@ -72,6 +77,7 @@ struct AppController {
     snapshots: Vec<DeviceSnapshot>,
     msg_taskbar_created: u32,
     msg_activate: u32,
+    initial_trim_done: bool,
 }
 
 impl AppController {
@@ -84,7 +90,7 @@ impl AppController {
         }
     }
 
-    fn trigger_poll(&mut self) {
+    fn trigger_poll(&mut self, rescan_devices: bool) {
         if self.is_refreshing {
             return;
         }
@@ -93,6 +99,7 @@ impl AppController {
         let _ = self.worker_tx.send(WorkerCmd::Poll {
             low_threshold: self.config.low_battery_threshold,
             critical_threshold: self.config.critical_battery_threshold,
+            rescan_devices,
         });
     }
 
@@ -124,6 +131,7 @@ impl AppController {
     fn toggle_flyout(&mut self) {
         if self.flyout.is_visible() {
             self.flyout.hide();
+            trim_working_set();
         } else if !self.flyout.recently_hidden() {
             self.flyout.update(self.build_view_model());
             self.flyout.show_near(self.tray.anchor_rect());
@@ -160,6 +168,10 @@ impl AppController {
                 );
                 self.tray.show_notification(title, &body, alert.critical);
             }
+        }
+        if !self.initial_trim_done && !self.flyout.is_visible() {
+            self.initial_trim_done = true;
+            trim_working_set();
         }
     }
 }
@@ -246,30 +258,36 @@ pub fn run_tray_app(debug: bool) -> Result<(), String> {
     let (worker_tx, worker_rx) = mpsc::channel::<WorkerCmd>();
     let worker_shared = Arc::clone(&shared);
     let hwnd_raw = hwnd as usize;
-    let worker = thread::spawn(move || {
-        let mut engine = MonitorEngine::new(registry);
-        while let Ok(cmd) = worker_rx.recv() {
-            match cmd {
-                WorkerCmd::Poll {
-                    low_threshold,
-                    critical_threshold,
-                } => {
-                    let snapshots = engine.poll_all(debug);
-                    let alerts =
-                        engine.evaluate_alerts(&snapshots, low_threshold, critical_threshold);
-                    {
-                        let mut guard = worker_shared.lock().unwrap_or_else(|e| e.into_inner());
-                        guard.snapshots = snapshots;
-                        guard.alerts.extend(alerts);
+    let worker = thread::Builder::new()
+        .name("hidbat-poll".to_string())
+        .stack_size(128 * 1024)
+        .spawn(move || {
+            enable_thread_efficiency_mode();
+            let mut engine = MonitorEngine::new(registry);
+            while let Ok(cmd) = worker_rx.recv() {
+                match cmd {
+                    WorkerCmd::Poll {
+                        low_threshold,
+                        critical_threshold,
+                        rescan_devices,
+                    } => {
+                        let snapshots = engine.poll_with_rescan(debug, rescan_devices);
+                        let alerts =
+                            engine.evaluate_alerts(&snapshots, low_threshold, critical_threshold);
+                        {
+                            let mut guard = worker_shared.lock().unwrap_or_else(|e| e.into_inner());
+                            guard.snapshots = snapshots;
+                            guard.alerts.extend(alerts);
+                        }
+                        unsafe {
+                            PostMessageW(hwnd_raw as HWND, WM_APP_POLL_DONE, 0, 0);
+                        }
                     }
-                    unsafe {
-                        PostMessageW(hwnd_raw as HWND, WM_APP_POLL_DONE, 0, 0);
-                    }
+                    WorkerCmd::Shutdown => break,
                 }
-                WorkerCmd::Shutdown => break,
             }
-        }
-    });
+        })
+        .map_err(|err| format!("spawn worker thread failed: {err}"))?;
 
     let initial_vm = FlyoutViewModel {
         snapshots: Vec::new(),
@@ -294,6 +312,7 @@ pub fn run_tray_app(debug: bool) -> Result<(), String> {
         snapshots: Vec::new(),
         msg_taskbar_created,
         msg_activate,
+        initial_trim_done: false,
     });
 
     unsafe {
@@ -305,7 +324,7 @@ pub fn run_tray_app(debug: bool) -> Result<(), String> {
         SetTimer(hwnd, TIMER_POLL_ID, poll_ms, None);
     }
 
-    controller.trigger_poll();
+    controller.trigger_poll(true);
 
     unsafe {
         let mut msg: MSG = zeroed();
@@ -364,7 +383,7 @@ unsafe extern "system" fn controller_wndproc(
                         .show_context_menu(&ctrl.config, autostart::is_enabled());
                     match cmd {
                         CMD_OPEN_FLYOUT => ctrl.open_flyout(),
-                        CMD_REFRESH_NOW => ctrl.trigger_poll(),
+                        CMD_REFRESH_NOW => ctrl.trigger_poll(true),
                         CMD_INTERVAL_30 => ctrl.set_poll_interval(30),
                         CMD_INTERVAL_60 => ctrl.set_poll_interval(60),
                         CMD_INTERVAL_120 => ctrl.set_poll_interval(120),
@@ -391,7 +410,7 @@ unsafe extern "system" fn controller_wndproc(
             0
         }
         WM_APP_FLYOUT_REFRESH => {
-            ctrl.trigger_poll();
+            ctrl.trigger_poll(true);
             0
         }
         WM_APP_FLYOUT_CYCLE_INTERVAL => {
@@ -402,12 +421,16 @@ unsafe extern "system" fn controller_wndproc(
             ctrl.toggle_autostart();
             0
         }
+        WM_APP_FLYOUT_HIDDEN => {
+            trim_working_set();
+            0
+        }
         WM_TIMER => {
             if wparam == TIMER_POLL_ID {
-                ctrl.trigger_poll();
+                ctrl.trigger_poll(false);
             } else if wparam == TIMER_DEVICE_DEBOUNCE_ID {
                 KillTimer(hwnd, TIMER_DEVICE_DEBOUNCE_ID);
-                ctrl.trigger_poll();
+                ctrl.trigger_poll(true);
             }
             0
         }
@@ -432,4 +455,26 @@ fn to_wide(text: &str) -> Vec<u16> {
         .encode_wide()
         .chain(std::iter::once(0))
         .collect()
+}
+
+fn trim_working_set() {
+    unsafe {
+        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+    }
+}
+
+fn enable_thread_efficiency_mode() {
+    unsafe {
+        let state = THREAD_POWER_THROTTLING_STATE {
+            Version: THREAD_POWER_THROTTLING_CURRENT_VERSION,
+            ControlMask: THREAD_POWER_THROTTLING_EXECUTION_SPEED,
+            StateMask: THREAD_POWER_THROTTLING_EXECUTION_SPEED,
+        };
+        let _ = SetThreadInformation(
+            GetCurrentThread(),
+            ThreadPowerThrottling,
+            (&state as *const THREAD_POWER_THROTTLING_STATE) as *const _,
+            size_of::<THREAD_POWER_THROTTLING_STATE>() as u32,
+        );
+    }
 }

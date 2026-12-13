@@ -1,4 +1,5 @@
 use crate::model::DeviceKind;
+use std::cell::Cell;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::ptr::{null, null_mut};
@@ -77,6 +78,7 @@ impl BoxRect {
 
 pub struct Canvas {
     gfx: *mut GpGraphics,
+    font_family: Cell<*mut GpFontFamily>,
 }
 
 impl Canvas {
@@ -86,7 +88,20 @@ impl Canvas {
             GdipSetPixelOffsetMode(gfx, PixelOffsetModeHighQuality);
             GdipSetTextRenderingHint(gfx, TextRenderingHintAntiAliasGridFit);
         }
-        Self { gfx }
+        Self {
+            gfx,
+            font_family: Cell::new(null_mut()),
+        }
+    }
+
+    fn ui_font_family(&self) -> *mut GpFontFamily {
+        let cached = self.font_family.get();
+        if !cached.is_null() {
+            return cached;
+        }
+        let created = unsafe { create_ui_font_family() };
+        self.font_family.set(created);
+        created
     }
 
     pub fn clear(&self, argb: u32) {
@@ -216,7 +231,7 @@ impl Canvas {
             return;
         }
         unsafe {
-            let family = create_ui_font_family();
+            let family = self.ui_font_family();
             if family.is_null() {
                 return;
             }
@@ -265,7 +280,6 @@ impl Canvas {
                 }
                 GdipDeleteFont(font);
             }
-            GdipDeleteFontFamily(family);
         }
     }
 
@@ -425,6 +439,10 @@ impl Canvas {
 impl Drop for Canvas {
     fn drop(&mut self) {
         unsafe {
+            let family = self.font_family.get();
+            if !family.is_null() {
+                GdipDeleteFontFamily(family);
+            }
             GdipDeleteGraphics(self.gfx);
         }
     }

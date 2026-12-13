@@ -31,11 +31,49 @@ pub const CMD_TOGGLE_NOTIFY: u32 = 1020;
 pub const CMD_TOGGLE_AUTOSTART: u32 = 1021;
 pub const CMD_EXIT: u32 = 1099;
 
+#[derive(PartialEq, Eq)]
+struct TrayDeviceKey {
+    id: String,
+    percent: Option<u8>,
+    charge: ChargeState,
+    is_live: bool,
+    last_good: Option<u8>,
+}
+
+#[derive(PartialEq, Eq)]
+struct TrayRenderKey {
+    dpi: u32,
+    light_taskbar: bool,
+    items: Vec<TrayDeviceKey>,
+}
+
+impl TrayRenderKey {
+    fn build(snapshots: &[DeviceSnapshot], dpi: u32, light_taskbar: bool) -> Self {
+        let items = snapshots
+            .iter()
+            .take(4)
+            .map(|snap| TrayDeviceKey {
+                id: snap.id.clone(),
+                percent: snap.reading.percent,
+                charge: snap.reading.charge,
+                is_live: snap.is_live(),
+                last_good: snap.last_good_percent,
+            })
+            .collect();
+        Self {
+            dpi,
+            light_taskbar,
+            items,
+        }
+    }
+}
+
 pub struct TrayIcon {
     hwnd: HWND,
     callback_msg: u32,
     hicon: HICON,
     added: bool,
+    last_key: Option<TrayRenderKey>,
 }
 
 impl TrayIcon {
@@ -45,10 +83,16 @@ impl TrayIcon {
             callback_msg,
             hicon: null_mut(),
             added: false,
+            last_key: None,
         }
     }
 
     pub fn add_or_update(&mut self, snapshots: &[DeviceSnapshot], dpi: u32) {
+        let light_taskbar = is_taskbar_light_theme();
+        let key = TrayRenderKey::build(snapshots, dpi, light_taskbar);
+        if self.added && self.last_key.as_ref() == Some(&key) {
+            return;
+        }
         let icon_size = unsafe {
             let sm = GetSystemMetricsForDpi(SM_CXSMICON, dpi);
             if sm > 0 {
@@ -57,7 +101,7 @@ impl TrayIcon {
                 24
             }
         };
-        let new_icon = render_tray_hicon(snapshots, icon_size, is_taskbar_light_theme());
+        let new_icon = render_tray_hicon(snapshots, icon_size, light_taskbar);
         let tip = build_tooltip(snapshots);
 
         unsafe {
@@ -81,11 +125,15 @@ impl TrayIcon {
                 }
                 self.hicon = created;
             }
+            if self.added {
+                self.last_key = Some(key);
+            }
         }
     }
 
     pub fn recreate(&mut self, snapshots: &[DeviceSnapshot], dpi: u32) {
         self.added = false;
+        self.last_key = None;
         self.add_or_update(snapshots, dpi);
     }
 
@@ -198,6 +246,7 @@ impl TrayIcon {
                 Shell_NotifyIconW(NIM_DELETE, &nid);
                 self.added = false;
             }
+            self.last_key = None;
             if !self.hicon.is_null() {
                 DestroyIcon(self.hicon);
                 self.hicon = null_mut();
