@@ -2,22 +2,21 @@ use crate::model::DeviceKind;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::ptr::{null, null_mut};
-use windows_sys::Win32::Graphics::Gdi::HDC;
 use windows_sys::Win32::Graphics::GdiPlus::{
     FillModeAlternate, FontStyleBold, FontStyleRegular, GdipAddPathArc, GdipAddPathLine,
     GdipClosePathFigure, GdipCreateBitmapFromScan0, GdipCreateFont, GdipCreateFontFamilyFromName,
-    GdipCreateFromHDC, GdipCreateHICONFromBitmap, GdipCreatePath, GdipCreatePen1,
-    GdipCreateSolidFill, GdipCreateStringFormat, GdipDeleteBrush, GdipDeleteFont,
-    GdipDeleteFontFamily, GdipDeleteGraphics, GdipDeletePath, GdipDeletePen,
-    GdipDeleteStringFormat, GdipDisposeImage, GdipDrawArc, GdipDrawLine, GdipDrawPath,
-    GdipDrawString, GdipFillEllipse, GdipFillPath, GdipGetImageGraphicsContext, GdipGraphicsClear,
-    GdipSetPenEndCap, GdipSetPenStartCap, GdipSetPixelOffsetMode, GdipSetSmoothingMode,
-    GdipSetStringFormatAlign, GdipSetStringFormatFlags, GdipSetStringFormatLineAlign,
-    GdipSetStringFormatTrimming, GdipSetTextRenderingHint, GdipStartPathFigure, GdiplusShutdown,
-    GdiplusStartup, GdiplusStartupInput, GpBitmap, GpBrush, GpFont, GpFontFamily, GpGraphics,
-    GpImage, GpPath, GpPen, GpSolidFill, GpStringFormat, LineCapRound, PixelOffsetModeHighQuality,
-    RectF, SmoothingModeAntiAlias, StringAlignmentCenter, StringAlignmentFar, StringAlignmentNear,
-    StringFormatFlagsNoWrap, StringTrimmingEllipsisCharacter, TextRenderingHintClearTypeGridFit,
+    GdipCreateHICONFromBitmap, GdipCreatePath, GdipCreatePen1, GdipCreateSolidFill,
+    GdipCreateStringFormat, GdipDeleteBrush, GdipDeleteFont, GdipDeleteFontFamily,
+    GdipDeleteGraphics, GdipDeletePath, GdipDeletePen, GdipDeleteStringFormat, GdipDisposeImage,
+    GdipDrawArc, GdipDrawLine, GdipDrawPath, GdipDrawString, GdipFillEllipse, GdipFillPath,
+    GdipFillRectangle, GdipGetImageGraphicsContext, GdipGraphicsClear, GdipSetPenEndCap,
+    GdipSetPenStartCap, GdipSetPixelOffsetMode, GdipSetSmoothingMode, GdipSetStringFormatAlign,
+    GdipSetStringFormatFlags, GdipSetStringFormatLineAlign, GdipSetStringFormatTrimming,
+    GdipSetTextRenderingHint, GdipStartPathFigure, GdiplusShutdown, GdiplusStartup,
+    GdiplusStartupInput, GpBitmap, GpBrush, GpFont, GpFontFamily, GpGraphics, GpImage, GpPath,
+    GpPen, GpSolidFill, GpStringFormat, LineCapRound, PixelOffsetModeHighQuality, RectF,
+    SmoothingModeAntiAlias, StringAlignmentCenter, StringAlignmentFar, StringAlignmentNear,
+    StringFormatFlagsNoWrap, StringTrimmingEllipsisCharacter, TextRenderingHintAntiAliasGridFit,
     UnitPixel,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::HICON;
@@ -81,24 +80,11 @@ pub struct Canvas {
 }
 
 impl Canvas {
-    pub fn from_hdc(hdc: HDC) -> Option<Self> {
-        let mut gfx: *mut GpGraphics = null_mut();
-        unsafe {
-            if GdipCreateFromHDC(hdc, &mut gfx) != 0 || gfx.is_null() {
-                return None;
-            }
-            GdipSetSmoothingMode(gfx, SmoothingModeAntiAlias);
-            GdipSetPixelOffsetMode(gfx, PixelOffsetModeHighQuality);
-            GdipSetTextRenderingHint(gfx, TextRenderingHintClearTypeGridFit);
-        }
-        Some(Self { gfx })
-    }
-
     fn from_raw(gfx: *mut GpGraphics) -> Self {
         unsafe {
             GdipSetSmoothingMode(gfx, SmoothingModeAntiAlias);
             GdipSetPixelOffsetMode(gfx, PixelOffsetModeHighQuality);
-            GdipSetTextRenderingHint(gfx, TextRenderingHintClearTypeGridFit);
+            GdipSetTextRenderingHint(gfx, TextRenderingHintAntiAliasGridFit);
         }
         Self { gfx }
     }
@@ -106,6 +92,19 @@ impl Canvas {
     pub fn clear(&self, argb: u32) {
         unsafe {
             GdipGraphicsClear(self.gfx, argb);
+        }
+    }
+
+    pub fn fill_rect(&self, x: f32, y: f32, width: f32, height: f32, argb: u32) {
+        if width <= 0.0 || height <= 0.0 {
+            return;
+        }
+        unsafe {
+            let mut brush: *mut GpSolidFill = null_mut();
+            if GdipCreateSolidFill(argb, &mut brush) == 0 && !brush.is_null() {
+                GdipFillRectangle(self.gfx, brush as *mut GpBrush, x, y, width, height);
+                GdipDeleteBrush(brush as *mut GpBrush);
+            }
         }
     }
 
@@ -365,27 +364,27 @@ impl Canvas {
         let r = d * 0.5;
         self.draw_arc(
             BoxRect::new(x + pad, y + pad, d, d),
-            -35.0,
-            295.0,
+            -40.0,
+            290.0,
             stroke,
             argb,
         );
-        let angle = (-35.0_f32).to_radians();
+        let angle = (-40.0_f32).to_radians();
         let tip_x = cx + r * angle.cos();
         let tip_y = cy + r * angle.sin();
-        let arm = size * 0.21;
+        let arm = size * 0.20;
         self.draw_line(
             tip_x,
             tip_y,
             tip_x - arm * 0.95,
-            tip_y - arm * 0.15,
+            tip_y + arm * 0.05,
             stroke,
             argb,
         );
         self.draw_line(
             tip_x,
             tip_y,
-            tip_x + arm * 0.10,
+            tip_x - arm * 0.05,
             tip_y - arm * 0.95,
             stroke,
             argb,
@@ -421,26 +420,6 @@ impl Canvas {
             GdipDeletePath(path);
         }
     }
-
-    pub fn draw_check_icon(&self, x: f32, y: f32, size: f32, argb: u32) {
-        let stroke = (size * 0.16).max(1.5);
-        self.draw_line(
-            x + size * 0.18,
-            y + size * 0.52,
-            x + size * 0.42,
-            y + size * 0.76,
-            stroke,
-            argb,
-        );
-        self.draw_line(
-            x + size * 0.42,
-            y + size * 0.76,
-            x + size * 0.84,
-            y + size * 0.26,
-            stroke,
-            argb,
-        );
-    }
 }
 
 impl Drop for Canvas {
@@ -448,6 +427,36 @@ impl Drop for Canvas {
         unsafe {
             GdipDeleteGraphics(self.gfx);
         }
+    }
+}
+
+pub fn render_to_pargb_surface<F>(width: i32, height: i32, bits: *mut u8, draw: F)
+where
+    F: FnOnce(&Canvas),
+{
+    if width <= 0 || height <= 0 || bits.is_null() {
+        return;
+    }
+    unsafe {
+        let mut bitmap: *mut GpBitmap = null_mut();
+        if GdipCreateBitmapFromScan0(
+            width,
+            height,
+            width * 4,
+            PIXEL_FORMAT_32BPP_PARGB,
+            bits,
+            &mut bitmap,
+        ) != 0
+            || bitmap.is_null()
+        {
+            return;
+        }
+        let mut gfx: *mut GpGraphics = null_mut();
+        if GdipGetImageGraphicsContext(bitmap as *mut GpImage, &mut gfx) == 0 && !gfx.is_null() {
+            let canvas = Canvas::from_raw(gfx);
+            draw(&canvas);
+        }
+        GdipDisposeImage(bitmap as *mut GpImage);
     }
 }
 

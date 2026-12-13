@@ -1,22 +1,24 @@
-use super::gdiplus::{BoxRect, Canvas, HAlign};
+use super::gdiplus::{render_to_pargb_surface, BoxRect, Canvas, HAlign};
 use super::theme::Palette;
 use crate::model::{now_epoch_secs, ChargeState, DeviceSnapshot, ReadStatus};
-use std::ffi::OsStr;
+use std::ffi::{c_void, OsStr};
 use std::mem::{size_of, zeroed};
 use std::os::windows::ffi::OsStrExt;
 use std::ptr::{null, null_mut};
 use std::time::Instant;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{
-    DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
-    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW,
+    DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
+    DWMWCP_ROUND,
 };
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject,
-    EndPaint, GetMonitorInfoW, InvalidateRect, MonitorFromPoint, SelectObject, MONITORINFO,
-    MONITOR_DEFAULTTONEAREST, PAINTSTRUCT, SRCCOPY,
+    BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, EndPaint,
+    GetMonitorInfoW, InvalidateRect, MonitorFromPoint, SelectObject, BITMAPINFO, BITMAPINFOHEADER,
+    BI_RGB, DIB_RGB_COLORS, MONITORINFO, MONITOR_DEFAULTTONEAREST, PAINTSTRUCT, SRCCOPY,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Controls::{MARGINS, WM_MOUSELEAVE};
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE,
@@ -24,25 +26,23 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetCursorPos, GetWindowLongPtrW,
     IsWindowVisible, LoadCursorW, PostMessageW, RegisterClassExW, SetCursor, SetForegroundWindow,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, GWLP_USERDATA, HWND_TOPMOST, IDC_ARROW, IDC_HAND,
-    SWP_NOACTIVATE, SW_HIDE, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_ERASEBKGND, WM_KEYDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WNDCLASSEXW, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, GWLP_USERDATA, HTCLIENT, HWND_TOPMOST, IDC_ARROW,
+    IDC_HAND, SWP_NOACTIVATE, SW_HIDE, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_ERASEBKGND,
+    WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR,
+    WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_THICKFRAME,
 };
-
-const WM_MOUSELEAVE: u32 = 0x02A3;
 
 pub const WM_APP_FLYOUT_REFRESH: u32 = 0x8000 + 21;
 pub const WM_APP_FLYOUT_CYCLE_INTERVAL: u32 = 0x8000 + 22;
 pub const WM_APP_FLYOUT_TOGGLE_AUTOSTART: u32 = 0x8000 + 23;
 
-const LOGICAL_WIDTH: f32 = 344.0;
-const HEADER_H: f32 = 48.0;
-const FOOTER_H: f32 = 42.0;
-const CARD_H: f32 = 76.0;
-const CARD_GAP: f32 = 10.0;
+const LOGICAL_WIDTH: f32 = 348.0;
+const HEADER_H: f32 = 46.0;
+const FOOTER_H: f32 = 44.0;
+const CARD_H: f32 = 74.0;
+const CARD_GAP: f32 = 8.0;
 const PAD_X: f32 = 14.0;
-const PAD_TOP_LIST: f32 = 4.0;
+const PAD_TOP_LIST: f32 = 2.0;
 const PAD_BOT_LIST: f32 = 14.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -116,10 +116,10 @@ impl FlyoutWindow {
                 WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
                 class_name.as_ptr(),
                 to_wide("HidBat").as_ptr(),
-                WS_POPUP,
+                WS_POPUP | WS_THICKFRAME,
                 0,
                 0,
-                344,
+                348,
                 250,
                 owner_hwnd,
                 null_mut(),
@@ -130,7 +130,7 @@ impl FlyoutWindow {
                 return Err("CreateWindowExW(flyout) failed".to_string());
             }
 
-            let palette = Palette::for_system_apps();
+            let palette = Palette::for_system_shell();
             apply_dwm_style(hwnd, &palette);
 
             let mut state = Box::new(FlyoutState {
@@ -178,7 +178,7 @@ impl FlyoutWindow {
     }
 
     pub fn refresh_theme(&mut self) {
-        self.state.palette = Palette::for_system_apps();
+        self.state.palette = Palette::for_system_shell();
         unsafe {
             apply_dwm_style(self.hwnd, &self.state.palette);
             if self.is_visible() {
@@ -188,7 +188,7 @@ impl FlyoutWindow {
     }
 
     pub fn show_near(&mut self, anchor: Option<RECT>) {
-        self.state.palette = Palette::for_system_apps();
+        self.state.palette = Palette::for_system_shell();
         self.state.hover = HoverTarget::None;
         unsafe {
             apply_dwm_style(self.hwnd, &self.state.palette);
@@ -304,6 +304,14 @@ fn compute_logical_height(device_count: usize) -> f32 {
 }
 
 unsafe fn apply_dwm_style(hwnd: HWND, palette: &Palette) {
+    let margins = MARGINS {
+        cxLeftWidth: -1,
+        cxRightWidth: -1,
+        cyTopHeight: -1,
+        cyBottomHeight: -1,
+    };
+    let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+
     let corner = DWMWCP_ROUND as u32;
     DwmSetWindowAttribute(
         hwnd,
@@ -318,12 +326,16 @@ unsafe fn apply_dwm_style(hwnd: HWND, palette: &Palette) {
         (&dark_val as *const i32) as *const _,
         size_of::<i32>() as u32,
     );
-    let border = palette.window_border_colorref;
+    let backdrop: i32 = if palette.transparency {
+        DWMSBT_TRANSIENTWINDOW
+    } else {
+        DWMSBT_NONE
+    };
     DwmSetWindowAttribute(
         hwnd,
-        DWMWA_BORDER_COLOR as u32,
-        (&border as *const u32) as *const _,
-        size_of::<u32>() as u32,
+        DWMWA_SYSTEMBACKDROP_TYPE as u32,
+        (&backdrop as *const i32) as *const _,
+        size_of::<i32>() as u32,
     );
 }
 
@@ -340,6 +352,8 @@ unsafe extern "system" fn flyout_wndproc(
     let state = &mut *state_ptr;
 
     match msg {
+        WM_NCCALCSIZE => 0,
+        WM_NCHITTEST => HTCLIENT as isize,
         WM_ERASEBKGND => 1,
         WM_ACTIVATE => {
             let active = (wparam & 0xFFFF) as u32;
@@ -428,16 +442,28 @@ unsafe extern "system" fn flyout_wndproc(
             let scale = dpi / 96.0;
 
             let mem_dc = CreateCompatibleDC(hdc);
-            let mem_bmp = CreateCompatibleBitmap(hdc, width, height);
-            let old_bmp = SelectObject(mem_dc, mem_bmp);
-
-            if let Some(canvas) = Canvas::from_hdc(mem_dc) {
-                paint_flyout(&canvas, state, width as f32, height as f32, scale);
+            let mut bmi: BITMAPINFO = zeroed();
+            bmi.bmiHeader = BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                ..zeroed()
+            };
+            let mut bits: *mut c_void = null_mut();
+            let mem_bmp = CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+            if !mem_bmp.is_null() && !bits.is_null() {
+                std::ptr::write_bytes(bits as *mut u8, 0, (width * height * 4) as usize);
+                let old_bmp = SelectObject(mem_dc, mem_bmp);
+                render_to_pargb_surface(width, height, bits as *mut u8, |canvas| {
+                    paint_flyout(canvas, state, width as f32, height as f32, scale);
+                });
+                BitBlt(hdc, 0, 0, width, height, mem_dc, 0, 0, SRCCOPY);
+                SelectObject(mem_dc, old_bmp);
+                DeleteObject(mem_bmp);
             }
-
-            BitBlt(hdc, 0, 0, width, height, mem_dc, 0, 0, SRCCOPY);
-            SelectObject(mem_dc, old_bmp);
-            DeleteObject(mem_bmp);
             DeleteDC(mem_dc);
             EndPaint(hwnd, &ps);
             0
@@ -466,7 +492,11 @@ fn hit_test(state: &FlyoutState, px: f32, py: f32) -> HoverTarget {
 
 fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f32, s: f32) {
     let p = state.palette;
-    canvas.clear(p.window_bg);
+    if p.transparency {
+        canvas.clear(0x0000_0000);
+    } else {
+        canvas.clear(p.opaque_fallback_bg);
+    }
 
     let pad_x = PAD_X * s;
     let header_h = HEADER_H * s;
@@ -515,7 +545,7 @@ fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f3
             ref_btn_y,
             ref_btn_w,
             ref_btn_h,
-            7.0 * s,
+            5.0 * s,
             p.hover_bg,
         );
     }
@@ -535,10 +565,10 @@ fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f3
     let card_w = width - pad_x * 2.0;
     if state.view.snapshots.is_empty() {
         let empty_h = 84.0 * s;
-        canvas.fill_rounded_rect(pad_x, cursor_y, card_w, empty_h, 10.0 * s, p.card_bg);
+        canvas.fill_rounded_rect(pad_x, cursor_y, card_w, empty_h, 8.0 * s, p.card_bg);
         canvas.stroke_rounded_rect(
             BoxRect::new(pad_x, cursor_y, card_w, empty_h),
-            10.0 * s,
+            8.0 * s,
             1.0 * s,
             p.card_border,
         );
@@ -588,14 +618,15 @@ fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f3
 
     // Footer bar
     let footer_y = height - footer_h;
+    canvas.fill_rect(0.0, footer_y, width, footer_h, p.footer_bg);
     canvas.draw_line(0.0, footer_y, width, footer_y, 1.0 * s, p.divider);
 
     let interval_label = format_interval_zh(state.view.poll_interval_secs);
-    let interval_w = 108.0 * s;
-    let btn_h = 26.0 * s;
+    let interval_w = 112.0 * s;
+    let btn_h = 28.0 * s;
     let btn_y = footer_y + (footer_h - btn_h) * 0.5;
     state.interval_rect = HitRect {
-        x: pad_x - 4.0 * s,
+        x: pad_x - 6.0 * s,
         y: btn_y,
         w: interval_w,
         h: btn_h,
@@ -606,21 +637,21 @@ fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f3
             state.interval_rect.y,
             state.interval_rect.w,
             state.interval_rect.h,
-            6.0 * s,
+            5.0 * s,
             p.hover_bg,
         );
     }
     canvas.draw_text(
         &interval_label,
-        BoxRect::new(pad_x + 2.0 * s, btn_y, interval_w - 6.0 * s, btn_h),
+        BoxRect::new(pad_x + 2.0 * s, btn_y, interval_w - 8.0 * s, btn_h),
         11.5 * s,
         false,
         HAlign::Left,
         p.text_secondary,
     );
 
-    let auto_w = 94.0 * s;
-    let auto_x = width - pad_x - auto_w;
+    let auto_w = 104.0 * s;
+    let auto_x = width - pad_x - auto_w + 4.0 * s;
     state.autostart_rect = HitRect {
         x: auto_x,
         y: btn_y,
@@ -628,35 +659,11 @@ fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f3
         h: btn_h,
     };
     if state.hover == HoverTarget::Autostart {
-        canvas.fill_rounded_rect(auto_x, btn_y, auto_w, btn_h, 6.0 * s, p.hover_bg);
-    }
-    let box_sz = 14.0 * s;
-    let box_x = auto_x + 6.0 * s;
-    let box_y = btn_y + (btn_h - box_sz) * 0.5;
-    if state.view.autostart_enabled {
-        canvas.fill_rounded_rect(box_x, box_y, box_sz, box_sz, 3.5 * s, p.pill_on_bg);
-        canvas.draw_check_icon(
-            box_x + 1.0 * s,
-            box_y + 1.0 * s,
-            box_sz - 2.0 * s,
-            p.pill_on_text,
-        );
-    } else {
-        canvas.stroke_rounded_rect(
-            BoxRect::new(box_x, box_y, box_sz, box_sz),
-            3.5 * s,
-            1.2 * s,
-            p.text_muted,
-        );
+        canvas.fill_rounded_rect(auto_x, btn_y, auto_w, btn_h, 5.0 * s, p.hover_bg);
     }
     canvas.draw_text(
         "开机自启",
-        BoxRect::new(
-            box_x + box_sz + 6.0 * s,
-            btn_y,
-            auto_w - box_sz - 12.0 * s,
-            btn_h,
-        ),
+        BoxRect::new(auto_x + 6.0 * s, btn_y, 56.0 * s, btn_h),
         11.5 * s,
         false,
         HAlign::Left,
@@ -666,6 +673,30 @@ fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f3
             p.text_secondary
         },
     );
+    let sw_w = 30.0 * s;
+    let sw_h = 16.0 * s;
+    let sw_x = auto_x + auto_w - sw_w - 6.0 * s;
+    let sw_y = btn_y + (btn_h - sw_h) * 0.5;
+    let knob_d = 10.0 * s;
+    let knob_y = sw_y + (sw_h - knob_d) * 0.5;
+    if state.view.autostart_enabled {
+        canvas.fill_rounded_rect(sw_x, sw_y, sw_w, sw_h, sw_h * 0.5, p.toggle_on_bg);
+        canvas.fill_ellipse(
+            sw_x + sw_w - knob_d - 3.0 * s,
+            knob_y,
+            knob_d,
+            knob_d,
+            p.toggle_on_knob,
+        );
+    } else {
+        canvas.stroke_rounded_rect(
+            BoxRect::new(sw_x, sw_y, sw_w, sw_h),
+            sw_h * 0.5,
+            1.2 * s,
+            p.toggle_off_border,
+        );
+        canvas.fill_ellipse(sw_x + 3.0 * s, knob_y, knob_d, knob_d, p.toggle_off_knob);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -680,8 +711,8 @@ fn draw_device_card(
     p: &Palette,
     now: u64,
 ) {
-    canvas.fill_rounded_rect(x, y, w, h, 10.0 * s, p.card_bg);
-    canvas.stroke_rounded_rect(BoxRect::new(x, y, w, h), 10.0 * s, 1.0 * s, p.card_border);
+    canvas.fill_rounded_rect(x, y, w, h, 8.0 * s, p.card_bg);
+    canvas.stroke_rounded_rect(BoxRect::new(x, y, w, h), 8.0 * s, 1.0 * s, p.card_border);
 
     let accent = p.level_color(
         snap.reading.percent,
@@ -690,7 +721,7 @@ fn draw_device_card(
     );
 
     // Left icon badge
-    let badge_sz = 38.0 * s;
+    let badge_sz = 36.0 * s;
     let badge_x = x + 12.0 * s;
     let badge_y = y + (h - badge_sz) * 0.5;
     canvas.fill_rounded_rect(
@@ -698,14 +729,14 @@ fn draw_device_card(
         badge_y,
         badge_sz,
         badge_sz,
-        9.0 * s,
+        7.0 * s,
         p.icon_badge_bg,
     );
     canvas.draw_device_icon(
         snap.kind,
-        badge_x + 8.0 * s,
-        badge_y + 8.0 * s,
-        22.0 * s,
+        badge_x + 7.5 * s,
+        badge_y + 7.5 * s,
+        21.0 * s,
         if snap.is_live() {
             p.text_primary
         } else {
@@ -752,7 +783,7 @@ fn draw_device_card(
 
     // Row 2: Pill progress bar
     let bar_y = y + 38.0 * s;
-    let bar_h = 6.5 * s;
+    let bar_h = 4.5 * s;
     canvas.fill_rounded_rect(content_x, bar_y, content_w, bar_h, bar_h * 0.5, p.bar_track);
     if let Some(pct) = snap.display_percent() {
         let frac = (pct as f32 / 100.0).clamp(0.0, 1.0);
@@ -766,7 +797,7 @@ fn draw_device_card(
     }
 
     // Row 3: Status caption + relative update time
-    let status_y = y + 50.0 * s;
+    let status_y = y + 48.0 * s;
     let time_w = 64.0 * s;
     canvas.draw_text(
         &snap.status_text_zh(),

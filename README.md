@@ -6,7 +6,7 @@
 
 - **单托盘图标，不占任务栏**：用紧凑的多柱电量条在一个图标位同时呈现多台设备健康度，悬停 Tooltip 直接查看明细，左键打开原生圆角弹出卡片。
 - **极致轻量，零外部依赖**：纯 Rust + Win32 / DWM / GDI+ 实现，不引入 WebView2 / Electron / .NET / Python。单文件 Release 仅约 **650 KB**，常驻私有内存约 **2 MB**，空闲 CPU 接近 **0%**。
-- **原生 Win11 体验**：自动跟随系统深浅色主题、Per-Monitor DPI v2 高分屏清晰渲染、支持热插拔接收器自动感知（`WM_DEVICECHANGE`）与单实例保护。
+- **原生 Win11 毛玻璃体验**：采用系统级 DWM Acrylic（`DWMSBT_TRANSIENTWINDOW` + 32 位预乘 Alpha 半透明 Fluent 卡片），自动跟随系统任务栏深浅色与系统强调色、支持 Per-Monitor DPI v2 高分屏、热插拔接收器自动感知（`WM_DEVICECHANGE`）与单实例保护。
 - **易扩展开源架构**：
   - 内置 `devices/*.toml` 声明式设备清单（编译打包进单 exe），并支持通过同目录 `devices.local.toml` 或 `%APPDATA%\hidbat\devices.toml` **免编译热加载新设备**。
   - 协议族与 UI 完全解耦，支持按协议族复用（`razer90`、`mchose_qhw`）以及零代码配置的通用帧驱动（`generic_frame`）。

@@ -9,12 +9,13 @@ use windows_sys::Win32::System::Registry::{
 #[derive(Debug, Clone, Copy)]
 pub struct Palette {
     pub dark: bool,
-    pub window_bg: u32,
-    pub window_border_colorref: u32,
+    pub transparency: bool,
+    pub opaque_fallback_bg: u32,
     pub card_bg: u32,
     pub card_border: u32,
     pub icon_badge_bg: u32,
     pub hover_bg: u32,
+    pub footer_bg: u32,
     pub divider: u32,
     pub text_primary: u32,
     pub text_secondary: u32,
@@ -25,64 +26,78 @@ pub struct Palette {
     pub accent_low: u32,
     pub accent_charging: u32,
     pub accent_sleep: u32,
-    pub pill_on_bg: u32,
-    pub pill_on_text: u32,
+    pub toggle_on_bg: u32,
+    pub toggle_on_knob: u32,
+    pub toggle_off_border: u32,
+    pub toggle_off_knob: u32,
 }
 
 impl Palette {
-    pub fn for_system_apps() -> Self {
-        if is_apps_light_theme() {
+    pub fn for_system_shell() -> Self {
+        let transparency = is_transparency_enabled();
+        let mut palette = if is_taskbar_light_theme() {
             Self::light()
         } else {
             Self::dark()
+        };
+        palette.transparency = transparency;
+        if let Some(accent) = read_system_accent_argb(palette.dark) {
+            palette.toggle_on_bg = accent;
         }
+        palette
     }
 
     pub fn dark() -> Self {
         Self {
             dark: true,
-            window_bg: 0xFF202020,
-            window_border_colorref: 0x003D3D3D,
-            card_bg: 0xFF2B2B2B,
-            card_border: 0xFF3A3A3A,
-            icon_badge_bg: 0xFF363636,
-            hover_bg: 0xFF363636,
-            divider: 0xFF333333,
-            text_primary: 0xFFF3F4F6,
-            text_secondary: 0xFFA1A1AA,
-            text_muted: 0xFF71717A,
-            bar_track: 0xFF3F3F46,
-            accent_ok: 0xFF22C55E,
-            accent_warn: 0xFFF59E0B,
-            accent_low: 0xFFEF4444,
-            accent_charging: 0xFF38BDF8,
-            accent_sleep: 0xFF71717A,
-            pill_on_bg: 0xFF1D4ED8,
-            pill_on_text: 0xFFFFFFFF,
+            transparency: true,
+            opaque_fallback_bg: 0xFF242424,
+            card_bg: 0x12FF_FFFF,
+            card_border: 0x16FF_FFFF,
+            icon_badge_bg: 0x14FF_FFFF,
+            hover_bg: 0x18FF_FFFF,
+            footer_bg: 0x3600_0000,
+            divider: 0x14FF_FFFF,
+            text_primary: 0xF8FF_FFFF,
+            text_secondary: 0xBCFF_FFFF,
+            text_muted: 0x8AFF_FFFF,
+            bar_track: 0x24FF_FFFF,
+            accent_ok: 0xFF4ADE80,
+            accent_warn: 0xFFFBBF24,
+            accent_low: 0xFFF87171,
+            accent_charging: 0xFF60C8FF,
+            accent_sleep: 0x80FF_FFFF,
+            toggle_on_bg: 0xFF60CDFF,
+            toggle_on_knob: 0xFF141414,
+            toggle_off_border: 0x99FF_FFFF,
+            toggle_off_knob: 0xCCFF_FFFF,
         }
     }
 
     pub fn light() -> Self {
         Self {
             dark: false,
-            window_bg: 0xFFF3F4F6,
-            window_border_colorref: 0x00D4D4D8,
-            card_bg: 0xFFFFFFFF,
-            card_border: 0xFFE4E4E7,
-            icon_badge_bg: 0xFFF4F4F5,
-            hover_bg: 0xFFE4E4E7,
-            divider: 0xFFE4E4E7,
-            text_primary: 0xFF18181B,
-            text_secondary: 0xFF52525B,
-            text_muted: 0xFF71717A,
-            bar_track: 0xFFE4E4E7,
+            transparency: true,
+            opaque_fallback_bg: 0xFFF3F3F3,
+            card_bg: 0xA8FF_FFFF,
+            card_border: 0x1200_0000,
+            icon_badge_bg: 0x0D00_0000,
+            hover_bg: 0x0E00_0000,
+            footer_bg: 0x0B00_0000,
+            divider: 0x1200_0000,
+            text_primary: 0xE600_0000,
+            text_secondary: 0x9E00_0000,
+            text_muted: 0x7300_0000,
+            bar_track: 0x1A00_0000,
             accent_ok: 0xFF16A34A,
             accent_warn: 0xFFD97706,
             accent_low: 0xFFDC2626,
             accent_charging: 0xFF0284C7,
-            accent_sleep: 0xFF9CA3AF,
-            pill_on_bg: 0xFF2563EB,
-            pill_on_text: 0xFFFFFFFF,
+            accent_sleep: 0x7000_0000,
+            toggle_on_bg: 0xFF0067C0,
+            toggle_on_knob: 0xFFFFFFFF,
+            toggle_off_border: 0x8A00_0000,
+            toggle_off_knob: 0x9E00_0000,
         }
     }
 
@@ -111,16 +126,43 @@ pub fn is_taskbar_light_theme() -> bool {
     read_personalize_dword("SystemUsesLightTheme").unwrap_or(0) != 0
 }
 
-pub fn is_apps_light_theme() -> bool {
-    read_personalize_dword("AppsUseLightTheme").unwrap_or(0) != 0
+pub fn is_transparency_enabled() -> bool {
+    read_personalize_dword("EnableTransparency").unwrap_or(1) != 0
 }
 
 fn read_personalize_dword(value_name: &str) -> Option<u32> {
-    let subkey: Vec<u16> =
-        OsStr::new("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize")
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
+    read_hkcu_dword(
+        "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+        value_name,
+    )
+}
+
+fn read_system_accent_argb(dark_surface: bool) -> Option<u32> {
+    let abgr = read_hkcu_dword("Software\\Microsoft\\Windows\\DWM", "AccentColor")?;
+    let r = (abgr & 0xFF) as f32;
+    let g = ((abgr >> 8) & 0xFF) as f32;
+    let b = ((abgr >> 16) & 0xFF) as f32;
+    let luma = 0.299 * r + 0.587 * g + 0.114 * b;
+    let (nr, ng, nb) = if dark_surface && luma < 145.0 {
+        let boost = ((165.0 - luma) / 255.0).clamp(0.20, 0.55);
+        (
+            (r + (255.0 - r) * boost).min(255.0) as u32,
+            (g + (255.0 - g) * boost).min(255.0) as u32,
+            (b + (255.0 - b) * boost).min(255.0) as u32,
+        )
+    } else if !dark_surface && luma > 180.0 {
+        ((r * 0.72) as u32, (g * 0.72) as u32, (b * 0.72) as u32)
+    } else {
+        (r as u32, g as u32, b as u32)
+    };
+    Some(0xFF00_0000 | (nr << 16) | (ng << 8) | nb)
+}
+
+fn read_hkcu_dword(subkey_str: &str, value_name: &str) -> Option<u32> {
+    let subkey: Vec<u16> = OsStr::new(subkey_str)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
     let name: Vec<u16> = OsStr::new(value_name)
         .encode_wide()
         .chain(std::iter::once(0))
