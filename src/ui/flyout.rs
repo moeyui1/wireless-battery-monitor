@@ -9,8 +9,8 @@ use std::time::Instant;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{
     DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW,
-    DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
-    DWMWCP_ROUND,
+    DWMWA_CAPTION_COLOR, DWMWA_COLOR_NONE, DWMWA_SYSTEMBACKDROP_TYPE,
+    DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
 };
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, EndPaint,
@@ -26,10 +26,10 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetCursorPos, GetWindowLongPtrW,
     IsWindowVisible, LoadCursorW, PostMessageW, RegisterClassExW, SetCursor, SetForegroundWindow,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, GWLP_USERDATA, HTCLIENT, HWND_TOPMOST, IDC_ARROW,
-    IDC_HAND, SWP_NOACTIVATE, SW_HIDE, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_ERASEBKGND,
-    WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR,
-    WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_THICKFRAME,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, GWLP_USERDATA, HWND_TOPMOST, IDC_ARROW, IDC_HAND,
+    SWP_NOACTIVATE, SW_HIDE, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_ERASEBKGND, WM_KEYDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WNDCLASSEXW, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 
 pub const WM_APP_FLYOUT_REFRESH: u32 = 0x8000 + 21;
@@ -116,7 +116,7 @@ impl FlyoutWindow {
                 WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
                 class_name.as_ptr(),
                 to_wide("HidBat").as_ptr(),
-                WS_POPUP | WS_THICKFRAME,
+                WS_POPUP,
                 0,
                 0,
                 348,
@@ -312,6 +312,13 @@ unsafe fn apply_dwm_style(hwnd: HWND, palette: &Palette) {
     };
     let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
 
+    let no_caption = DWMWA_COLOR_NONE;
+    DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_CAPTION_COLOR as u32,
+        (&no_caption as *const u32) as *const _,
+        size_of::<u32>() as u32,
+    );
     let corner = DWMWCP_ROUND as u32;
     DwmSetWindowAttribute(
         hwnd,
@@ -352,8 +359,6 @@ unsafe extern "system" fn flyout_wndproc(
     let state = &mut *state_ptr;
 
     match msg {
-        WM_NCCALCSIZE => 0,
-        WM_NCHITTEST => HTCLIENT as isize,
         WM_ERASEBKGND => 1,
         WM_ACTIVATE => {
             let active = (wparam & 0xFFFF) as u32;
@@ -493,7 +498,7 @@ fn hit_test(state: &FlyoutState, px: f32, py: f32) -> HoverTarget {
 fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f32, s: f32) {
     let p = state.palette;
     if p.transparency {
-        canvas.clear(0x0000_0000);
+        canvas.clear(p.acrylic_tint);
     } else {
         canvas.clear(p.opaque_fallback_bg);
     }
