@@ -11,7 +11,7 @@
   <img src="https://img.shields.io/badge/built%20with-Rust-orange.svg" alt="Rust">
 </p>
 
-A lightweight, zero-runtime-dependency Windows 10/11 battery monitor for **2.4G wireless HID peripherals** and **Windows Bluetooth devices**. Instead of cluttering the taskbar with one icon per device, it uses a **single multi-bar tray icon** paired with a **native Windows 11 Acrylic flyout** that adapts to your system theme and accent color.
+A lightweight, zero-runtime-dependency Windows 10/11 battery monitor for **2.4G wireless HID peripherals** and **Windows Bluetooth devices**. Features a sleek **Taskbar Capsule** (default) showing stacked multi-device battery progress bars right on your taskbar — or switchable to a **single multi-bar tray icon** — paired with a **native Windows 11 Acrylic flyout** that adapts to your system theme and accent color.
 
 <p align="center">
   <img src="docs/assets/flyout-preview-en.png" alt="Wireless Battery Monitor Win11 Acrylic Flyout Preview" width="440">
@@ -19,7 +19,10 @@ A lightweight, zero-runtime-dependency Windows 10/11 battery monitor for **2.4G 
 
 ## Features
 
-- **Single Tray Icon + Native Win11 Acrylic Flyout**: Shows all connected peripherals as compact vertical battery bars in one tray slot. Hover for a multiline summary; left-click for a frosted Win11 Acrylic (`DWMSBT_TRANSIENTWINDOW`) flyout synced live with your Windows shell theme (`SystemUsesLightTheme`) and accent palette (`Explorer\Accent\AccentPalette`).
+- **Two Display Modes + Native Win11 Acrylic Flyout**:
+  - **Taskbar Capsule (Default)**: A clean translucent pill anchored beside the system tray displaying stacked horizontal battery bars (with mini device icons), draggable horizontally along the taskbar and auto-hiding in fullscreen apps/games.
+  - **System Tray Icon**: Switch anytime via right-click → **Display Mode** to a single compact multi-bar tray icon with hover summary.
+  - Left-clicking either opens a frosted Win11 Acrylic (`DWMSBT_TRANSIENTWINDOW`) flyout synced live with your Windows shell theme and accent palette.
 - **Bilingual UI (English / 简体中文)**: Automatically follows your Windows UI language and can be switched live anytime from the tray menu (`Auto / English / 简体中文`).
 - **2.4G HID + Windows Bluetooth Unified**: Reads vendor-specific 2.4G wireless dongles via direct Win32 HID alongside connected Bluetooth mice, keyboards, headsets, and gamepads via native Windows PnP properties — automatically filtering out disconnected/stale Bluetooth devices.
 - **Ultra-Lightweight, Zero Runtime Dependencies**: Pure Rust + Win32 / DWM / GDI+ / WinHTTP (standalone `.exe` under 1 MB, zero `.NET` / `WebView2` / `Electron` / `Python` dependencies). Idle background memory sits at `~0.1–0.2 MB` Task Manager Private Working Set (`~2–3 MB` committed) with `0.00%` idle CPU and EcoQoS E-core scheduling for background polls.
@@ -41,7 +44,7 @@ Want to add your mouse, keyboard, or headset? Read **[docs/ADDING_DEVICES.md](do
 
 1. Download `wireless-battery-monitor.exe` from [Releases](https://github.com/moeyui1/wireless-battery-monitor/releases) (or build from source below).
 2. Double-click `wireless-battery-monitor.exe` — it runs directly in the system tray with no console window.
-3. **Left-click** the tray icon to open/close the flyout; **hover** to glance at all devices; **right-click** for Refresh, Reload Device Config, Check for Updates, Poll Interval (`1 / 2 / 5 / 10 min`), Language (`Auto / English / 简体中文`), Bluetooth Monitoring, Pause in Fullscreen, Check Updates on Open, Low-Battery Alerts (`20%` / `10%`), and Launch at Startup.
+3. **Left-click** the taskbar capsule (or tray icon) to open/close the flyout; **drag** the capsule horizontally to adjust its position on the taskbar; **right-click** to switch **Display Mode (Taskbar Capsule / System Tray Icon)**, Refresh, Reload Device Config, Check for Updates, Poll Interval (`1 / 2 / 5 / 10 min`), Language (`Auto / English / 简体中文`), Bluetooth Monitoring, Pause in Fullscreen, Check Updates on Open, Low-Battery Alerts (`20%` / `10%`), and Launch at Startup.
 
 ### CLI & Diagnostic Mode
 

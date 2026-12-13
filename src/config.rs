@@ -2,6 +2,15 @@ use crate::i18n::LanguagePref;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DisplayMode {
+    #[default]
+    Capsule,
+    #[serde(rename = "tray")]
+    TrayIcon,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     #[serde(default = "default_poll_interval")]
@@ -14,8 +23,8 @@ pub struct AppConfig {
     pub monitor_bluetooth: bool,
     #[serde(default = "default_true")]
     pub auto_check_updates: bool,
-    #[serde(default = "default_true")]
-    pub taskbar_pill: bool,
+    #[serde(default)]
+    pub display_mode: DisplayMode,
     #[serde(default)]
     pub pill_offset_x: i32,
     #[serde(default)]
@@ -50,7 +59,7 @@ impl Default for AppConfig {
             pause_on_fullscreen: true,
             monitor_bluetooth: true,
             auto_check_updates: true,
-            taskbar_pill: true,
+            display_mode: DisplayMode::Capsule,
             pill_offset_x: 0,
             language: LanguagePref::Auto,
             low_battery_threshold: default_low_threshold(),

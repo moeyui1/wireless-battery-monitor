@@ -5,7 +5,7 @@ mod theme;
 mod tray;
 
 use crate::autostart;
-use crate::config::AppConfig;
+use crate::config::{AppConfig, DisplayMode};
 use crate::i18n::{Lang, LanguagePref};
 use crate::model::DeviceSnapshot;
 use crate::monitor::{AlertEvent, MonitorEngine};
@@ -27,9 +27,9 @@ use std::thread;
 use std::time::Instant;
 use tray::{
     TrayIcon, CMD_CHECK_OR_APPLY_UPDATE, CMD_EXIT, CMD_INTERVAL_120, CMD_INTERVAL_300,
-    CMD_INTERVAL_60, CMD_INTERVAL_600, CMD_LANG_AUTO, CMD_LANG_EN, CMD_LANG_ZH, CMD_OPEN_FLYOUT,
-    CMD_REFRESH_NOW, CMD_RELOAD_CONFIG, CMD_TOGGLE_AUTOSTART, CMD_TOGGLE_AUTO_UPDATE,
-    CMD_TOGGLE_BLUETOOTH, CMD_TOGGLE_NOTIFY, CMD_TOGGLE_PAUSE_FULLSCREEN, CMD_TOGGLE_TASKBAR_PILL,
+    CMD_INTERVAL_60, CMD_INTERVAL_600, CMD_LANG_AUTO, CMD_LANG_EN, CMD_LANG_ZH, CMD_MODE_CAPSULE,
+    CMD_MODE_TRAY, CMD_OPEN_FLYOUT, CMD_REFRESH_NOW, CMD_RELOAD_CONFIG, CMD_TOGGLE_AUTOSTART,
+    CMD_TOGGLE_AUTO_UPDATE, CMD_TOGGLE_BLUETOOTH, CMD_TOGGLE_NOTIFY, CMD_TOGGLE_PAUSE_FULLSCREEN,
 };
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM,
@@ -68,6 +68,7 @@ static CONTROLLER_HWND_GLOBAL: AtomicUsize = AtomicUsize::new(0);
 
 const TIMER_POLL_ID: usize = 1;
 const TIMER_DEVICE_DEBOUNCE_ID: usize = 2;
+const TIMER_TEMP_TRAY_ID: usize = 3;
 const DBT_DEVNODES_CHANGED: usize = 0x0007;
 const WM_DWMCOLORIZATIONCOLORCHANGED: u32 = 0x0320;
 
@@ -113,6 +114,33 @@ struct AppController {
 impl AppController {
     fn lang(&self) -> Lang {
         Lang::resolve(self.config.language)
+    }
+
+    fn show_notification(&mut self, title: &str, body: &str, critical: bool) {
+        if self.tray.show_notification(title, body, critical) {
+            unsafe {
+                SetTimer(self.hwnd, TIMER_TEMP_TRAY_ID, 10_000, None);
+            }
+        }
+    }
+
+    fn set_display_mode(&mut self, mode: DisplayMode) {
+        if self.config.display_mode == mode {
+            return;
+        }
+        self.config.display_mode = mode;
+        let _ = self.config.save();
+        match mode {
+            DisplayMode::Capsule => {
+                self.tray.remove();
+                self.pill.set_enabled(true);
+            }
+            DisplayMode::TrayIcon => {
+                self.pill.set_enabled(false);
+                let dpi = unsafe { GetDpiForSystem().max(96) };
+                self.tray.add_or_update(&self.snapshots, dpi, self.lang());
+            }
+        }
     }
 
     fn build_view_model(&self) -> FlyoutViewModel {
@@ -175,8 +203,7 @@ impl AppController {
         if !report.errors.is_empty() {
             let first = &report.errors[0];
             let lang = self.lang();
-            self.tray
-                .show_notification(lang.notify_config_error_title(), first, true);
+            self.show_notification(lang.notify_config_error_title(), first, true);
         }
         self.trigger_poll(true);
     }
@@ -184,8 +211,10 @@ impl AppController {
     fn set_language(&mut self, pref: LanguagePref) {
         self.config.language = pref;
         let _ = self.config.save();
-        let dpi = unsafe { GetDpiForSystem().max(96) };
-        self.tray.add_or_update(&self.snapshots, dpi, self.lang());
+        if self.config.display_mode == DisplayMode::TrayIcon {
+            let dpi = unsafe { GetDpiForSystem().max(96) };
+            self.tray.add_or_update(&self.snapshots, dpi, self.lang());
+        }
         self.flyout.update(self.build_view_model());
     }
 
@@ -246,7 +275,7 @@ impl AppController {
                 self.available_update = None;
                 self.flyout.update(self.build_view_model());
                 if manual {
-                    self.tray.show_notification(
+                    self.show_notification(
                         lang.notify_up_to_date_title(),
                         &lang.notify_up_to_date_body(env!("CARGO_PKG_VERSION")),
                         false,
@@ -255,8 +284,7 @@ impl AppController {
             }
             Err(err) => {
                 if manual {
-                    self.tray
-                        .show_notification(lang.notify_update_error_title(), &err, true);
+                    self.show_notification(lang.notify_update_error_title(), &err, true);
                 }
             }
         }
@@ -334,7 +362,7 @@ impl AppController {
                     .as_ref()
                     .map(|r| r.tag_name.as_str())
                     .unwrap_or("");
-                self.tray.show_notification(
+                self.show_notification(
                     lang.update_confirm_title(),
                     &lang.notify_opened_release_body(tag),
                     false,
@@ -342,8 +370,7 @@ impl AppController {
             }
             Err(err) => {
                 self.flyout.update(self.build_view_model());
-                self.tray
-                    .show_notification(lang.notify_update_error_title(), &err, true);
+                self.show_notification(lang.notify_update_error_title(), &err, true);
             }
         }
     }
@@ -405,11 +432,8 @@ impl AppController {
             CMD_LANG_AUTO => self.set_language(LanguagePref::Auto),
             CMD_LANG_EN => self.set_language(LanguagePref::En),
             CMD_LANG_ZH => self.set_language(LanguagePref::Zh),
-            CMD_TOGGLE_TASKBAR_PILL => {
-                self.config.taskbar_pill = !self.config.taskbar_pill;
-                let _ = self.config.save();
-                self.pill.set_enabled(self.config.taskbar_pill);
-            }
+            CMD_MODE_CAPSULE => self.set_display_mode(DisplayMode::Capsule),
+            CMD_MODE_TRAY => self.set_display_mode(DisplayMode::TrayIcon),
             CMD_TOGGLE_BLUETOOTH => {
                 self.config.monitor_bluetooth = !self.config.monitor_bluetooth;
                 let _ = self.config.save();
@@ -448,7 +472,9 @@ impl AppController {
 
         let dpi = unsafe { GetDpiForSystem().max(96) };
         let lang = self.lang();
-        self.tray.add_or_update(&self.snapshots, dpi, lang);
+        if self.config.display_mode == DisplayMode::TrayIcon {
+            self.tray.add_or_update(&self.snapshots, dpi, lang);
+        }
         self.pill.update_snapshots(self.snapshots.clone());
         self.flyout.update(self.build_view_model());
 
@@ -456,7 +482,7 @@ impl AppController {
             for alert in alerts {
                 let title = lang.notify_low_title(alert.critical);
                 let body = lang.notify_low_body(&alert.device_name, alert.percent);
-                self.tray.show_notification(title, &body, alert.critical);
+                self.show_notification(title, &body, alert.critical);
             }
         }
         if !self.initial_trim_done && !self.flyout.is_visible() {
@@ -594,10 +620,16 @@ pub fn run_tray_app(debug: bool) -> Result<(), String> {
         is_updating: false,
     };
     let flyout = FlyoutWindow::create(hwnd, initial_vm)?;
-    let pill = TaskbarPillWindow::create(hwnd, config.taskbar_pill, config.pill_offset_x)?;
+    let pill = TaskbarPillWindow::create(
+        hwnd,
+        config.display_mode == DisplayMode::Capsule,
+        config.pill_offset_x,
+    )?;
     let mut tray = TrayIcon::new(hwnd, WM_APP_TRAY);
-    let dpi = unsafe { GetDpiForSystem().max(96) };
-    tray.add_or_update(&[], dpi, Lang::resolve(config.language));
+    if config.display_mode == DisplayMode::TrayIcon {
+        let dpi = unsafe { GetDpiForSystem().max(96) };
+        tray.add_or_update(&[], dpi, Lang::resolve(config.language));
+    }
 
     let poll_ms = (config.poll_interval_secs * 1000) as u32;
     let mut controller = Box::new(AppController {
@@ -688,6 +720,7 @@ unsafe extern "system" fn controller_wndproc(
     if msg == WM_DESTROY {
         KillTimer(hwnd, TIMER_POLL_ID);
         KillTimer(hwnd, TIMER_DEVICE_DEBOUNCE_ID);
+        KillTimer(hwnd, TIMER_TEMP_TRAY_ID);
         PostQuitMessage(0);
         return 0;
     }
@@ -699,8 +732,10 @@ unsafe extern "system" fn controller_wndproc(
     let ctrl = &mut *ctrl_ptr;
 
     if msg == ctrl.msg_taskbar_created {
-        let dpi = GetDpiForSystem().max(96);
-        ctrl.tray.recreate(&ctrl.snapshots, dpi, ctrl.lang());
+        if ctrl.config.display_mode == DisplayMode::TrayIcon {
+            let dpi = GetDpiForSystem().max(96);
+            ctrl.tray.recreate(&ctrl.snapshots, dpi, ctrl.lang());
+        }
         ctrl.pill.sync(true);
         return 0;
     }
@@ -785,6 +820,9 @@ unsafe extern "system" fn controller_wndproc(
                 } else {
                     ctrl.trigger_poll(true);
                 }
+            } else if wparam == TIMER_TEMP_TRAY_ID {
+                KillTimer(hwnd, TIMER_TEMP_TRAY_ID);
+                ctrl.tray.cleanup_ephemeral();
             }
             0
         }
@@ -795,8 +833,10 @@ unsafe extern "system" fn controller_wndproc(
             0
         }
         WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED | WM_DISPLAYCHANGE => {
-            let dpi = GetDpiForSystem().max(96);
-            ctrl.tray.add_or_update(&ctrl.snapshots, dpi, ctrl.lang());
+            if ctrl.config.display_mode == DisplayMode::TrayIcon {
+                let dpi = GetDpiForSystem().max(96);
+                ctrl.tray.add_or_update(&ctrl.snapshots, dpi, ctrl.lang());
+            }
             ctrl.pill.sync(true);
             ctrl.flyout.refresh_theme();
             0

@@ -276,10 +276,24 @@ impl Lang {
         }
     }
 
-    pub fn menu_taskbar_pill(self) -> &'static str {
+    pub fn menu_display_mode(self) -> &'static str {
+        match self {
+            Self::Zh => "显示模式",
+            Self::En => "Display Mode",
+        }
+    }
+
+    pub fn menu_mode_capsule(self) -> &'static str {
         match self {
             Self::Zh => "任务栏胶囊",
             Self::En => "Taskbar Capsule",
+        }
+    }
+
+    pub fn menu_mode_tray(self) -> &'static str {
+        match self {
+            Self::Zh => "系统托盘图标",
+            Self::En => "System Tray Icon",
         }
     }
 

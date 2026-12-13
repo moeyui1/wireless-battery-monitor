@@ -1,6 +1,6 @@
 use super::gdiplus::{render_rgba_icon, BoxRect, Canvas};
 use super::theme::{is_taskbar_light_theme, Palette};
-use crate::config::AppConfig;
+use crate::config::{AppConfig, DisplayMode};
 use crate::i18n::{Lang, LanguagePref};
 use crate::model::{ChargeState, DeviceSnapshot, ReadStatus};
 use std::ffi::OsStr;
@@ -10,8 +10,8 @@ use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::UI::HiDpi::GetSystemMetricsForDpi;
 use windows_sys::Win32::UI::Shell::{
-    Shell_NotifyIconGetRect, Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP,
-    NIIF_INFO, NIIF_WARNING, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+    Shell_NotifyIconGetRect, Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_STATE,
+    NIF_TIP, NIIF_INFO, NIIF_WARNING, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIS_HIDDEN, NOTIFYICONDATAW,
     NOTIFYICONIDENTIFIER,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -33,12 +33,13 @@ pub const CMD_INTERVAL_600: u32 = 1014;
 pub const CMD_LANG_AUTO: u32 = 1015;
 pub const CMD_LANG_EN: u32 = 1016;
 pub const CMD_LANG_ZH: u32 = 1017;
+pub const CMD_MODE_CAPSULE: u32 = 1018;
+pub const CMD_MODE_TRAY: u32 = 1019;
 pub const CMD_TOGGLE_NOTIFY: u32 = 1020;
 pub const CMD_TOGGLE_AUTOSTART: u32 = 1021;
 pub const CMD_TOGGLE_PAUSE_FULLSCREEN: u32 = 1022;
 pub const CMD_TOGGLE_BLUETOOTH: u32 = 1023;
 pub const CMD_TOGGLE_AUTO_UPDATE: u32 = 1024;
-pub const CMD_TOGGLE_TASKBAR_PILL: u32 = 1025;
 pub const CMD_EXIT: u32 = 1099;
 
 #[derive(PartialEq, Eq)]
@@ -85,6 +86,7 @@ pub struct TrayIcon {
     callback_msg: u32,
     hicon: HICON,
     added: bool,
+    ephemeral_notify: bool,
     last_key: Option<TrayRenderKey>,
 }
 
@@ -95,11 +97,15 @@ impl TrayIcon {
             callback_msg,
             hicon: null_mut(),
             added: false,
+            ephemeral_notify: false,
             last_key: None,
         }
     }
 
     pub fn add_or_update(&mut self, snapshots: &[DeviceSnapshot], dpi: u32, lang: Lang) {
+        if self.ephemeral_notify {
+            self.remove();
+        }
         let light_taskbar = is_taskbar_light_theme();
         let key = TrayRenderKey::build(snapshots, dpi, light_taskbar, lang);
         if self.added && self.last_key.as_ref() == Some(&key) {
@@ -121,7 +127,9 @@ impl TrayIcon {
             nid.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
             nid.hWnd = self.hwnd;
             nid.uID = TRAY_ICON_ID;
-            nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+            nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_STATE;
+            nid.dwState = 0;
+            nid.dwStateMask = NIS_HIDDEN;
             nid.uCallbackMessage = self.callback_msg;
             nid.hIcon = new_icon.unwrap_or(self.hicon);
             write_wide_fixed(&mut nid.szTip, &tip);
@@ -149,20 +157,41 @@ impl TrayIcon {
         self.add_or_update(snapshots, dpi, lang);
     }
 
-    pub fn show_notification(&self, title: &str, body: &str, critical: bool) {
-        if !self.added {
-            return;
-        }
+    pub fn show_notification(&mut self, title: &str, body: &str, critical: bool) -> bool {
         unsafe {
             let mut nid: NOTIFYICONDATAW = zeroed();
             nid.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
             nid.hWnd = self.hwnd;
             nid.uID = TRAY_ICON_ID;
-            nid.uFlags = NIF_INFO;
             nid.dwInfoFlags = if critical { NIIF_WARNING } else { NIIF_INFO };
             write_wide_fixed(&mut nid.szInfoTitle, title);
             write_wide_fixed(&mut nid.szInfo, body);
-            Shell_NotifyIconW(NIM_MODIFY, &nid);
+            if self.added {
+                nid.uFlags = NIF_INFO;
+                Shell_NotifyIconW(NIM_MODIFY, &nid);
+                return false;
+            }
+            if self.hicon.is_null() {
+                if let Some(icon) = render_tray_hicon(&[], 24, is_taskbar_light_theme()) {
+                    self.hicon = icon;
+                }
+            }
+            nid.uFlags = NIF_ICON | NIF_INFO | NIF_STATE;
+            nid.hIcon = self.hicon;
+            nid.dwState = NIS_HIDDEN;
+            nid.dwStateMask = NIS_HIDDEN;
+            if self.ephemeral_notify {
+                Shell_NotifyIconW(NIM_MODIFY, &nid);
+            } else if Shell_NotifyIconW(NIM_ADD, &nid) != 0 {
+                self.ephemeral_notify = true;
+            }
+            self.ephemeral_notify
+        }
+    }
+
+    pub fn cleanup_ephemeral(&mut self) {
+        if self.ephemeral_notify && !self.added {
+            self.remove();
         }
     }
 
@@ -195,12 +224,30 @@ impl TrayIcon {
             }
             let interval_menu = CreatePopupMenu();
             let lang_menu = CreatePopupMenu();
+            let mode_menu = CreatePopupMenu();
             append_item(menu, CMD_OPEN_FLYOUT, lang.menu_open_panel(), false);
             append_item(menu, CMD_REFRESH_NOW, lang.menu_refresh(), false);
             append_item(menu, CMD_RELOAD_CONFIG, lang.menu_reload_config(), false);
             let update_label = lang.menu_check_updates(available_update_tag);
             append_item(menu, CMD_CHECK_OR_APPLY_UPDATE, &update_label, false);
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
+
+            if !mode_menu.is_null() {
+                append_item(
+                    mode_menu,
+                    CMD_MODE_CAPSULE,
+                    lang.menu_mode_capsule(),
+                    config.display_mode == DisplayMode::Capsule,
+                );
+                append_item(
+                    mode_menu,
+                    CMD_MODE_TRAY,
+                    lang.menu_mode_tray(),
+                    config.display_mode == DisplayMode::TrayIcon,
+                );
+                let mode_label = to_wide(lang.menu_display_mode());
+                AppendMenuW(menu, MF_POPUP, mode_menu as usize, mode_label.as_ptr());
+            }
 
             if !interval_menu.is_null() {
                 append_item(
@@ -256,12 +303,6 @@ impl TrayIcon {
 
             append_item(
                 menu,
-                CMD_TOGGLE_TASKBAR_PILL,
-                lang.menu_taskbar_pill(),
-                config.taskbar_pill,
-            );
-            append_item(
-                menu,
                 CMD_TOGGLE_BLUETOOTH,
                 lang.menu_bluetooth(),
                 config.monitor_bluetooth,
@@ -312,13 +353,14 @@ impl TrayIcon {
 
     pub fn remove(&mut self) {
         unsafe {
-            if self.added {
+            if self.added || self.ephemeral_notify {
                 let mut nid: NOTIFYICONDATAW = zeroed();
                 nid.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
                 nid.hWnd = self.hwnd;
                 nid.uID = TRAY_ICON_ID;
                 Shell_NotifyIconW(NIM_DELETE, &nid);
                 self.added = false;
+                self.ephemeral_notify = false;
             }
             self.last_key = None;
             if !self.hicon.is_null() {
