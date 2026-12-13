@@ -17,17 +17,17 @@ pub trait ProtocolDriver: Send + Sync {
     ) -> BatteryReading;
 }
 
-static RAZER90: razer90::Razer90Driver = razer90::Razer90Driver;
-static MCHOSE_QHW: mchose_qhw::MchoseQhwDriver = mchose_qhw::MchoseQhwDriver;
-static GENERIC_FRAME: generic_frame::GenericFrameDriver = generic_frame::GenericFrameDriver;
+const ALL_DRIVERS: &[&'static dyn ProtocolDriver] = &[
+    &razer90::Razer90Driver,
+    &mchose_qhw::MchoseQhwDriver,
+    &generic_frame::GenericFrameDriver,
+];
 
 pub fn driver_for(protocol: &str) -> Option<&'static dyn ProtocolDriver> {
-    match protocol {
-        "razer90" => Some(&RAZER90),
-        "mchose_qhw" => Some(&MCHOSE_QHW),
-        "generic_frame" => Some(&GENERIC_FRAME),
-        _ => None,
-    }
+    ALL_DRIVERS
+        .iter()
+        .copied()
+        .find(|driver| driver.name() == protocol)
 }
 
 pub fn format_hex(bytes: &[u8]) -> String {

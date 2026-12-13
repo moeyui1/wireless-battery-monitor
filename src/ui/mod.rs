@@ -1,0 +1,434 @@
+mod flyout;
+mod gdiplus;
+mod theme;
+mod tray;
+
+use crate::autostart;
+use crate::config::AppConfig;
+use crate::model::DeviceSnapshot;
+use crate::monitor::{AlertEvent, MonitorEngine};
+use crate::registry::DeviceRegistry;
+use flyout::{
+    FlyoutViewModel, FlyoutWindow, WM_APP_FLYOUT_CYCLE_INTERVAL, WM_APP_FLYOUT_REFRESH,
+    WM_APP_FLYOUT_TOGGLE_AUTOSTART,
+};
+use gdiplus::GdiPlusSession;
+use std::ffi::OsStr;
+use std::mem::{size_of, zeroed};
+use std::os::windows::ffi::OsStrExt;
+use std::ptr::{null, null_mut};
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread;
+use tray::{
+    TrayIcon, CMD_EXIT, CMD_INTERVAL_120, CMD_INTERVAL_30, CMD_INTERVAL_300, CMD_INTERVAL_60,
+    CMD_OPEN_FLYOUT, CMD_REFRESH_NOW, CMD_TOGGLE_AUTOSTART, CMD_TOGGLE_NOTIFY,
+};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, WPARAM,
+};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::Win32::UI::HiDpi::{
+    GetDpiForSystem, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
+    GetWindowLongPtrW, KillTimer, PostMessageW, PostQuitMessage, RegisterClassExW,
+    RegisterWindowMessageW, SetTimer, SetWindowLongPtrW, TranslateMessage, GWLP_USERDATA,
+    HWND_BROADCAST, MSG, WM_CONTEXTMENU, WM_DESTROY, WM_DEVICECHANGE, WM_LBUTTONUP, WM_RBUTTONUP,
+    WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_OVERLAPPED,
+};
+
+const WM_APP_TRAY: u32 = 0x8000 + 1;
+const WM_APP_POLL_DONE: u32 = 0x8000 + 2;
+
+const TIMER_POLL_ID: usize = 1;
+const TIMER_DEVICE_DEBOUNCE_ID: usize = 2;
+const DBT_DEVNODES_CHANGED: usize = 0x0007;
+
+enum WorkerCmd {
+    Poll {
+        low_threshold: u8,
+        critical_threshold: u8,
+    },
+    Shutdown,
+}
+
+#[derive(Default)]
+struct SharedPollResult {
+    snapshots: Vec<DeviceSnapshot>,
+    alerts: Vec<AlertEvent>,
+}
+
+struct AppController {
+    hwnd: HWND,
+    tray: TrayIcon,
+    flyout: FlyoutWindow,
+    config: AppConfig,
+    shared: Arc<Mutex<SharedPollResult>>,
+    worker_tx: mpsc::Sender<WorkerCmd>,
+    is_refreshing: bool,
+    snapshots: Vec<DeviceSnapshot>,
+    msg_taskbar_created: u32,
+    msg_activate: u32,
+}
+
+impl AppController {
+    fn build_view_model(&self) -> FlyoutViewModel {
+        FlyoutViewModel {
+            snapshots: self.snapshots.clone(),
+            is_refreshing: self.is_refreshing,
+            poll_interval_secs: self.config.poll_interval_secs,
+            autostart_enabled: autostart::is_enabled(),
+        }
+    }
+
+    fn trigger_poll(&mut self) {
+        if self.is_refreshing {
+            return;
+        }
+        self.is_refreshing = true;
+        self.flyout.update(self.build_view_model());
+        let _ = self.worker_tx.send(WorkerCmd::Poll {
+            low_threshold: self.config.low_battery_threshold,
+            critical_threshold: self.config.critical_battery_threshold,
+        });
+    }
+
+    fn set_poll_interval(&mut self, secs: u64) {
+        self.config.poll_interval_secs = secs;
+        let _ = self.config.save();
+        unsafe {
+            SetTimer(self.hwnd, TIMER_POLL_ID, (secs * 1000) as u32, None);
+        }
+        self.flyout.update(self.build_view_model());
+    }
+
+    fn cycle_poll_interval(&mut self) {
+        let next = match self.config.poll_interval_secs {
+            0..=30 => 60,
+            31..=60 => 120,
+            61..=120 => 300,
+            _ => 30,
+        };
+        self.set_poll_interval(next);
+    }
+
+    fn toggle_autostart(&mut self) {
+        let next = !autostart::is_enabled();
+        let _ = autostart::set_enabled(next);
+        self.flyout.update(self.build_view_model());
+    }
+
+    fn toggle_flyout(&mut self) {
+        if self.flyout.is_visible() {
+            self.flyout.hide();
+        } else if !self.flyout.recently_hidden() {
+            self.flyout.update(self.build_view_model());
+            self.flyout.show_near(self.tray.anchor_rect());
+        }
+    }
+
+    fn open_flyout(&mut self) {
+        self.flyout.update(self.build_view_model());
+        self.flyout.show_near(self.tray.anchor_rect());
+    }
+
+    fn on_poll_done(&mut self) {
+        self.is_refreshing = false;
+        let (snapshots, alerts) = {
+            let mut guard = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+            (guard.snapshots.clone(), std::mem::take(&mut guard.alerts))
+        };
+        self.snapshots = snapshots;
+
+        let dpi = unsafe { GetDpiForSystem().max(96) };
+        self.tray.add_or_update(&self.snapshots, dpi);
+        self.flyout.update(self.build_view_model());
+
+        if self.config.low_battery_notify {
+            for alert in alerts {
+                let title = if alert.critical {
+                    "外设电量严重不足"
+                } else {
+                    "外设低电量提醒"
+                };
+                let body = format!(
+                    "{} 电量仅剩 {}%，请及时充电",
+                    alert.device_name, alert.percent
+                );
+                self.tray.show_notification(title, &body, alert.critical);
+            }
+        }
+    }
+}
+
+struct SingleInstanceGuard {
+    handle: HANDLE,
+}
+
+impl Drop for SingleInstanceGuard {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.handle.is_null() {
+                CloseHandle(self.handle);
+            }
+        }
+    }
+}
+
+pub fn run_tray_app(debug: bool) -> Result<(), String> {
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+
+    let msg_activate = unsafe { RegisterWindowMessageW(to_wide("HidBatActivateFlyout").as_ptr()) };
+    let msg_taskbar_created = unsafe { RegisterWindowMessageW(to_wide("TaskbarCreated").as_ptr()) };
+
+    let _instance_guard = unsafe {
+        let name = to_wide("Local\\hidbat_single_instance");
+        let handle = CreateMutexW(null(), 0, name.as_ptr());
+        if handle.is_null() {
+            return Err("CreateMutexW(single_instance) failed".to_string());
+        }
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            PostMessageW(HWND_BROADCAST, msg_activate, 0, 0);
+            CloseHandle(handle);
+            return Ok(());
+        }
+        SingleInstanceGuard { handle }
+    };
+
+    let _gdip = GdiPlusSession::start()?;
+    let registry = DeviceRegistry::load_default()?;
+    let config = AppConfig::load();
+
+    let class_name = to_wide("HidBatControllerWindow");
+    let hwnd = unsafe {
+        let hinstance = GetModuleHandleW(null());
+        let wc = WNDCLASSEXW {
+            cbSize: size_of::<WNDCLASSEXW>() as u32,
+            style: 0,
+            lpfnWndProc: Some(controller_wndproc),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: hinstance,
+            hIcon: null_mut(),
+            hCursor: null_mut(),
+            hbrBackground: null_mut(),
+            lpszMenuName: null(),
+            lpszClassName: class_name.as_ptr(),
+            hIconSm: null_mut(),
+        };
+        RegisterClassExW(&wc);
+        let hwnd = CreateWindowExW(
+            0,
+            class_name.as_ptr(),
+            to_wide("HidBatController").as_ptr(),
+            WS_OVERLAPPED,
+            0,
+            0,
+            0,
+            0,
+            null_mut(),
+            null_mut(),
+            hinstance,
+            null(),
+        );
+        if hwnd.is_null() {
+            return Err("CreateWindowExW(controller) failed".to_string());
+        }
+        hwnd
+    };
+
+    let shared = Arc::new(Mutex::new(SharedPollResult::default()));
+    let (worker_tx, worker_rx) = mpsc::channel::<WorkerCmd>();
+    let worker_shared = Arc::clone(&shared);
+    let hwnd_raw = hwnd as usize;
+    let worker = thread::spawn(move || {
+        let mut engine = MonitorEngine::new(registry);
+        while let Ok(cmd) = worker_rx.recv() {
+            match cmd {
+                WorkerCmd::Poll {
+                    low_threshold,
+                    critical_threshold,
+                } => {
+                    let snapshots = engine.poll_all(debug);
+                    let alerts =
+                        engine.evaluate_alerts(&snapshots, low_threshold, critical_threshold);
+                    {
+                        let mut guard = worker_shared.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.snapshots = snapshots;
+                        guard.alerts.extend(alerts);
+                    }
+                    unsafe {
+                        PostMessageW(hwnd_raw as HWND, WM_APP_POLL_DONE, 0, 0);
+                    }
+                }
+                WorkerCmd::Shutdown => break,
+            }
+        }
+    });
+
+    let initial_vm = FlyoutViewModel {
+        snapshots: Vec::new(),
+        is_refreshing: true,
+        poll_interval_secs: config.poll_interval_secs,
+        autostart_enabled: autostart::is_enabled(),
+    };
+    let flyout = FlyoutWindow::create(hwnd, initial_vm)?;
+    let mut tray = TrayIcon::new(hwnd, WM_APP_TRAY);
+    let dpi = unsafe { GetDpiForSystem().max(96) };
+    tray.add_or_update(&[], dpi);
+
+    let poll_ms = (config.poll_interval_secs * 1000) as u32;
+    let mut controller = Box::new(AppController {
+        hwnd,
+        tray,
+        flyout,
+        config,
+        shared,
+        worker_tx: worker_tx.clone(),
+        is_refreshing: false,
+        snapshots: Vec::new(),
+        msg_taskbar_created,
+        msg_activate,
+    });
+
+    unsafe {
+        SetWindowLongPtrW(
+            hwnd,
+            GWLP_USERDATA,
+            (&mut *controller as *mut AppController) as isize,
+        );
+        SetTimer(hwnd, TIMER_POLL_ID, poll_ms, None);
+    }
+
+    controller.trigger_poll();
+
+    unsafe {
+        let mut msg: MSG = zeroed();
+        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+    }
+
+    controller.tray.remove();
+    controller.flyout.destroy();
+    let _ = worker_tx.send(WorkerCmd::Shutdown);
+    let _ = worker.join();
+    Ok(())
+}
+
+unsafe extern "system" fn controller_wndproc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if msg == WM_DESTROY {
+        KillTimer(hwnd, TIMER_POLL_ID);
+        KillTimer(hwnd, TIMER_DEVICE_DEBOUNCE_ID);
+        PostQuitMessage(0);
+        return 0;
+    }
+
+    let ctrl_ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut AppController;
+    if ctrl_ptr.is_null() {
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    }
+    let ctrl = &mut *ctrl_ptr;
+
+    if msg == ctrl.msg_taskbar_created {
+        let dpi = GetDpiForSystem().max(96);
+        ctrl.tray.recreate(&ctrl.snapshots, dpi);
+        return 0;
+    }
+    if msg == ctrl.msg_activate {
+        ctrl.open_flyout();
+        return 0;
+    }
+
+    match msg {
+        WM_APP_TRAY => {
+            let event = (lparam & 0xFFFF) as u32;
+            match event {
+                WM_LBUTTONUP => ctrl.toggle_flyout(),
+                WM_RBUTTONUP | WM_CONTEXTMENU => {
+                    ctrl.flyout.hide();
+                    let cmd = ctrl
+                        .tray
+                        .show_context_menu(&ctrl.config, autostart::is_enabled());
+                    match cmd {
+                        CMD_OPEN_FLYOUT => ctrl.open_flyout(),
+                        CMD_REFRESH_NOW => ctrl.trigger_poll(),
+                        CMD_INTERVAL_30 => ctrl.set_poll_interval(30),
+                        CMD_INTERVAL_60 => ctrl.set_poll_interval(60),
+                        CMD_INTERVAL_120 => ctrl.set_poll_interval(120),
+                        CMD_INTERVAL_300 => ctrl.set_poll_interval(300),
+                        CMD_TOGGLE_NOTIFY => {
+                            ctrl.config.low_battery_notify = !ctrl.config.low_battery_notify;
+                            let _ = ctrl.config.save();
+                        }
+                        CMD_TOGGLE_AUTOSTART => ctrl.toggle_autostart(),
+                        CMD_EXIT => {
+                            ctrl.tray.remove();
+                            ctrl.flyout.destroy();
+                            DestroyWindow(hwnd);
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+            0
+        }
+        WM_APP_POLL_DONE => {
+            ctrl.on_poll_done();
+            0
+        }
+        WM_APP_FLYOUT_REFRESH => {
+            ctrl.trigger_poll();
+            0
+        }
+        WM_APP_FLYOUT_CYCLE_INTERVAL => {
+            ctrl.cycle_poll_interval();
+            0
+        }
+        WM_APP_FLYOUT_TOGGLE_AUTOSTART => {
+            ctrl.toggle_autostart();
+            0
+        }
+        WM_TIMER => {
+            if wparam == TIMER_POLL_ID {
+                ctrl.trigger_poll();
+            } else if wparam == TIMER_DEVICE_DEBOUNCE_ID {
+                KillTimer(hwnd, TIMER_DEVICE_DEBOUNCE_ID);
+                ctrl.trigger_poll();
+            }
+            0
+        }
+        WM_DEVICECHANGE => {
+            if wparam == DBT_DEVNODES_CHANGED {
+                SetTimer(hwnd, TIMER_DEVICE_DEBOUNCE_ID, 1200, None);
+            }
+            0
+        }
+        WM_SETTINGCHANGE => {
+            let dpi = GetDpiForSystem().max(96);
+            ctrl.tray.add_or_update(&ctrl.snapshots, dpi);
+            ctrl.flyout.refresh_theme();
+            0
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+fn to_wide(text: &str) -> Vec<u16> {
+    OsStr::new(text)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
+}

@@ -1,0 +1,821 @@
+use super::gdiplus::{BoxRect, Canvas, HAlign};
+use super::theme::Palette;
+use crate::model::{now_epoch_secs, ChargeState, DeviceSnapshot, ReadStatus};
+use std::ffi::OsStr;
+use std::mem::{size_of, zeroed};
+use std::os::windows::ffi::OsStrExt;
+use std::ptr::{null, null_mut};
+use std::time::Instant;
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Graphics::Dwm::{
+    DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
+    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+};
+use windows_sys::Win32::Graphics::Gdi::{
+    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject,
+    EndPaint, GetMonitorInfoW, InvalidateRect, MonitorFromPoint, SelectObject, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST, PAINTSTRUCT, SRCCOPY,
+};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetCursorPos, GetWindowLongPtrW,
+    IsWindowVisible, LoadCursorW, PostMessageW, RegisterClassExW, SetCursor, SetForegroundWindow,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, GWLP_USERDATA, HWND_TOPMOST, IDC_ARROW, IDC_HAND,
+    SWP_NOACTIVATE, SW_HIDE, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_ERASEBKGND, WM_KEYDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WNDCLASSEXW, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
+};
+
+const WM_MOUSELEAVE: u32 = 0x02A3;
+
+pub const WM_APP_FLYOUT_REFRESH: u32 = 0x8000 + 21;
+pub const WM_APP_FLYOUT_CYCLE_INTERVAL: u32 = 0x8000 + 22;
+pub const WM_APP_FLYOUT_TOGGLE_AUTOSTART: u32 = 0x8000 + 23;
+
+const LOGICAL_WIDTH: f32 = 344.0;
+const HEADER_H: f32 = 48.0;
+const FOOTER_H: f32 = 42.0;
+const CARD_H: f32 = 76.0;
+const CARD_GAP: f32 = 10.0;
+const PAD_X: f32 = 14.0;
+const PAD_TOP_LIST: f32 = 4.0;
+const PAD_BOT_LIST: f32 = 14.0;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HoverTarget {
+    None,
+    Refresh,
+    Interval,
+    Autostart,
+}
+
+#[derive(Clone, Copy, Default)]
+struct HitRect {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+}
+
+impl HitRect {
+    fn contains(self, px: f32, py: f32) -> bool {
+        px >= self.x && px <= self.x + self.w && py >= self.y && py <= self.y + self.h
+    }
+}
+
+pub struct FlyoutViewModel {
+    pub snapshots: Vec<DeviceSnapshot>,
+    pub is_refreshing: bool,
+    pub poll_interval_secs: u64,
+    pub autostart_enabled: bool,
+}
+
+struct FlyoutState {
+    owner_hwnd: HWND,
+    view: FlyoutViewModel,
+    palette: Palette,
+    hover: HoverTarget,
+    tracking_mouse: bool,
+    refresh_rect: HitRect,
+    interval_rect: HitRect,
+    autostart_rect: HitRect,
+    last_hidden_at: Option<Instant>,
+}
+
+pub struct FlyoutWindow {
+    hwnd: HWND,
+    state: Box<FlyoutState>,
+}
+
+impl FlyoutWindow {
+    pub fn create(owner_hwnd: HWND, initial: FlyoutViewModel) -> Result<Self, String> {
+        let class_name = to_wide("HidBatFlyoutWindow");
+        unsafe {
+            let hinstance = GetModuleHandleW(null());
+            let wc = WNDCLASSEXW {
+                cbSize: size_of::<WNDCLASSEXW>() as u32,
+                style: 0,
+                lpfnWndProc: Some(flyout_wndproc),
+                cbClsExtra: 0,
+                cbWndExtra: 0,
+                hInstance: hinstance,
+                hIcon: null_mut(),
+                hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+                hbrBackground: null_mut(),
+                lpszMenuName: null(),
+                lpszClassName: class_name.as_ptr(),
+                hIconSm: null_mut(),
+            };
+            RegisterClassExW(&wc);
+
+            let hwnd = CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                class_name.as_ptr(),
+                to_wide("HidBat").as_ptr(),
+                WS_POPUP,
+                0,
+                0,
+                344,
+                250,
+                owner_hwnd,
+                null_mut(),
+                hinstance,
+                null(),
+            );
+            if hwnd.is_null() {
+                return Err("CreateWindowExW(flyout) failed".to_string());
+            }
+
+            let palette = Palette::for_system_apps();
+            apply_dwm_style(hwnd, &palette);
+
+            let mut state = Box::new(FlyoutState {
+                owner_hwnd,
+                view: initial,
+                palette,
+                hover: HoverTarget::None,
+                tracking_mouse: false,
+                refresh_rect: HitRect::default(),
+                interval_rect: HitRect::default(),
+                autostart_rect: HitRect::default(),
+                last_hidden_at: None,
+            });
+            SetWindowLongPtrW(
+                hwnd,
+                GWLP_USERDATA,
+                (&mut *state as *mut FlyoutState) as isize,
+            );
+            Ok(Self { hwnd, state })
+        }
+    }
+
+    pub fn is_visible(&self) -> bool {
+        unsafe { IsWindowVisible(self.hwnd) != 0 }
+    }
+
+    pub fn recently_hidden(&self) -> bool {
+        self.state
+            .last_hidden_at
+            .map(|ts| ts.elapsed().as_millis() < 260)
+            .unwrap_or(false)
+    }
+
+    pub fn update(&mut self, view: FlyoutViewModel) {
+        let prev_len = self.state.view.snapshots.len();
+        self.state.view = view;
+        if self.is_visible() {
+            if prev_len != self.state.view.snapshots.len() {
+                self.resize_only();
+            }
+            unsafe {
+                InvalidateRect(self.hwnd, null(), 0);
+            }
+        }
+    }
+
+    pub fn refresh_theme(&mut self) {
+        self.state.palette = Palette::for_system_apps();
+        unsafe {
+            apply_dwm_style(self.hwnd, &self.state.palette);
+            if self.is_visible() {
+                InvalidateRect(self.hwnd, null(), 0);
+            }
+        }
+    }
+
+    pub fn show_near(&mut self, anchor: Option<RECT>) {
+        self.state.palette = Palette::for_system_apps();
+        self.state.hover = HoverTarget::None;
+        unsafe {
+            apply_dwm_style(self.hwnd, &self.state.palette);
+            let dpi_before = GetDpiForWindow(self.hwnd);
+            let (w_px, h_px, x, y) = self.compute_geometry(anchor);
+            SetWindowPos(self.hwnd, HWND_TOPMOST, x, y, w_px, h_px, SWP_NOACTIVATE);
+            if GetDpiForWindow(self.hwnd) != dpi_before {
+                let (w2, h2, x2, y2) = self.compute_geometry(anchor);
+                SetWindowPos(self.hwnd, HWND_TOPMOST, x2, y2, w2, h2, SWP_NOACTIVATE);
+            }
+            ShowWindow(self.hwnd, SW_SHOW);
+            SetForegroundWindow(self.hwnd);
+            InvalidateRect(self.hwnd, null(), 0);
+        }
+    }
+
+    pub fn hide(&mut self) {
+        unsafe {
+            ShowWindow(self.hwnd, SW_HIDE);
+        }
+        self.state.last_hidden_at = Some(Instant::now());
+    }
+
+    fn resize_only(&self) {
+        unsafe {
+            let (w_px, h_px, x, y) = self.compute_geometry(None);
+            SetWindowPos(self.hwnd, HWND_TOPMOST, x, y, w_px, h_px, SWP_NOACTIVATE);
+        }
+    }
+
+    unsafe fn compute_geometry(&self, anchor: Option<RECT>) -> (i32, i32, i32, i32) {
+        let dpi = {
+            let val = GetDpiForWindow(self.hwnd);
+            if val > 0 {
+                val as f32
+            } else {
+                96.0
+            }
+        };
+        let scale = dpi / 96.0;
+        let logical_h = compute_logical_height(self.state.view.snapshots.len());
+        let w_px = (LOGICAL_WIDTH * scale).round() as i32;
+        let h_px = (logical_h * scale).round() as i32;
+        let margin = (12.0 * scale).round() as i32;
+
+        let mut cursor = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut cursor);
+        let ref_pt = match anchor {
+            Some(rect) => POINT {
+                x: (rect.left + rect.right) / 2,
+                y: (rect.top + rect.bottom) / 2,
+            },
+            None => cursor,
+        };
+        let monitor = MonitorFromPoint(ref_pt, MONITOR_DEFAULTTONEAREST);
+        let mut mi: MONITORINFO = zeroed();
+        mi.cbSize = size_of::<MONITORINFO>() as u32;
+        let work = if GetMonitorInfoW(monitor, &mut mi) != 0 {
+            mi.rcWork
+        } else {
+            RECT {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1040,
+            }
+        };
+
+        let mut x = ref_pt.x - w_px / 2;
+        if x + w_px + margin > work.right {
+            x = work.right - w_px - margin;
+        }
+        if x < work.left + margin {
+            x = work.left + margin;
+        }
+
+        let mut y = work.bottom - h_px - margin;
+        if ref_pt.y < (work.top + work.bottom) / 2 {
+            y = work.top + margin;
+        }
+        if y < work.top + margin {
+            y = work.top + margin;
+        }
+
+        (w_px, h_px, x, y)
+    }
+
+    pub fn destroy(&mut self) {
+        unsafe {
+            if !self.hwnd.is_null() {
+                SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0);
+                DestroyWindow(self.hwnd);
+                self.hwnd = null_mut();
+            }
+        }
+    }
+}
+
+impl Drop for FlyoutWindow {
+    fn drop(&mut self) {
+        self.destroy();
+    }
+}
+
+fn compute_logical_height(device_count: usize) -> f32 {
+    let list_h = if device_count == 0 {
+        88.0
+    } else {
+        let visible = device_count.min(6);
+        visible as f32 * CARD_H + (visible.saturating_sub(1)) as f32 * CARD_GAP
+    };
+    HEADER_H + PAD_TOP_LIST + list_h + PAD_BOT_LIST + FOOTER_H
+}
+
+unsafe fn apply_dwm_style(hwnd: HWND, palette: &Palette) {
+    let corner = DWMWCP_ROUND as u32;
+    DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+        (&corner as *const u32) as *const _,
+        size_of::<u32>() as u32,
+    );
+    let dark_val: i32 = if palette.dark { 1 } else { 0 };
+    DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+        (&dark_val as *const i32) as *const _,
+        size_of::<i32>() as u32,
+    );
+    let border = palette.window_border_colorref;
+    DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_BORDER_COLOR as u32,
+        (&border as *const u32) as *const _,
+        size_of::<u32>() as u32,
+    );
+}
+
+unsafe extern "system" fn flyout_wndproc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let state_ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut FlyoutState;
+    if state_ptr.is_null() {
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    }
+    let state = &mut *state_ptr;
+
+    match msg {
+        WM_ERASEBKGND => 1,
+        WM_ACTIVATE => {
+            let active = (wparam & 0xFFFF) as u32;
+            if active == WA_INACTIVE {
+                ShowWindow(hwnd, SW_HIDE);
+                state.last_hidden_at = Some(Instant::now());
+                state.hover = HoverTarget::None;
+                state.tracking_mouse = false;
+            }
+            0
+        }
+        WM_KEYDOWN => {
+            if wparam as u16 == VK_ESCAPE {
+                ShowWindow(hwnd, SW_HIDE);
+                state.last_hidden_at = Some(Instant::now());
+            }
+            0
+        }
+        WM_MOUSEMOVE => {
+            if !state.tracking_mouse {
+                let mut tme = TRACKMOUSEEVENT {
+                    cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: hwnd,
+                    dwHoverTime: 0,
+                };
+                TrackMouseEvent(&mut tme);
+                state.tracking_mouse = true;
+            }
+            let (px, py) = unpack_lparam_point(lparam);
+            let next = hit_test(state, px, py);
+            if next != state.hover {
+                state.hover = next;
+                InvalidateRect(hwnd, null(), 0);
+            }
+            0
+        }
+        WM_MOUSELEAVE => {
+            state.tracking_mouse = false;
+            if state.hover != HoverTarget::None {
+                state.hover = HoverTarget::None;
+                InvalidateRect(hwnd, null(), 0);
+            }
+            0
+        }
+        WM_SETCURSOR => {
+            let cursor_id = if state.hover != HoverTarget::None {
+                IDC_HAND
+            } else {
+                IDC_ARROW
+            };
+            SetCursor(LoadCursorW(null_mut(), cursor_id));
+            1
+        }
+        WM_LBUTTONUP => {
+            let (px, py) = unpack_lparam_point(lparam);
+            match hit_test(state, px, py) {
+                HoverTarget::Refresh => {
+                    PostMessageW(state.owner_hwnd, WM_APP_FLYOUT_REFRESH, 0, 0);
+                }
+                HoverTarget::Interval => {
+                    PostMessageW(state.owner_hwnd, WM_APP_FLYOUT_CYCLE_INTERVAL, 0, 0);
+                }
+                HoverTarget::Autostart => {
+                    PostMessageW(state.owner_hwnd, WM_APP_FLYOUT_TOGGLE_AUTOSTART, 0, 0);
+                }
+                HoverTarget::None => {}
+            }
+            0
+        }
+        WM_PAINT => {
+            let mut ps: PAINTSTRUCT = zeroed();
+            let hdc = BeginPaint(hwnd, &mut ps);
+            let mut rc: RECT = zeroed();
+            GetClientRect(hwnd, &mut rc);
+            let width = (rc.right - rc.left).max(1);
+            let height = (rc.bottom - rc.top).max(1);
+            let dpi = {
+                let val = GetDpiForWindow(hwnd);
+                if val > 0 {
+                    val as f32
+                } else {
+                    96.0
+                }
+            };
+            let scale = dpi / 96.0;
+
+            let mem_dc = CreateCompatibleDC(hdc);
+            let mem_bmp = CreateCompatibleBitmap(hdc, width, height);
+            let old_bmp = SelectObject(mem_dc, mem_bmp);
+
+            if let Some(canvas) = Canvas::from_hdc(mem_dc) {
+                paint_flyout(&canvas, state, width as f32, height as f32, scale);
+            }
+
+            BitBlt(hdc, 0, 0, width, height, mem_dc, 0, 0, SRCCOPY);
+            SelectObject(mem_dc, old_bmp);
+            DeleteObject(mem_bmp);
+            DeleteDC(mem_dc);
+            EndPaint(hwnd, &ps);
+            0
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+fn unpack_lparam_point(lparam: LPARAM) -> (f32, f32) {
+    let x = (lparam & 0xFFFF) as i16 as f32;
+    let y = ((lparam >> 16) & 0xFFFF) as i16 as f32;
+    (x, y)
+}
+
+fn hit_test(state: &FlyoutState, px: f32, py: f32) -> HoverTarget {
+    if state.refresh_rect.contains(px, py) {
+        HoverTarget::Refresh
+    } else if state.interval_rect.contains(px, py) {
+        HoverTarget::Interval
+    } else if state.autostart_rect.contains(px, py) {
+        HoverTarget::Autostart
+    } else {
+        HoverTarget::None
+    }
+}
+
+fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f32, s: f32) {
+    let p = state.palette;
+    canvas.clear(p.window_bg);
+
+    let pad_x = PAD_X * s;
+    let header_h = HEADER_H * s;
+    let footer_h = FOOTER_H * s;
+
+    // Header: Title + Online count + Refresh button
+    canvas.draw_text(
+        "外设电量",
+        BoxRect::new(pad_x, 12.0 * s, 110.0 * s, 24.0 * s),
+        14.5 * s,
+        true,
+        HAlign::Left,
+        p.text_primary,
+    );
+
+    let online_count = state.view.snapshots.iter().filter(|d| d.is_live()).count();
+    let badge_text = if state.view.is_refreshing {
+        "刷新中…".to_string()
+    } else if state.view.snapshots.is_empty() {
+        "无设备".to_string()
+    } else {
+        format!("{online_count}/{} 在线", state.view.snapshots.len())
+    };
+    canvas.draw_text(
+        &badge_text,
+        BoxRect::new(pad_x + 76.0 * s, 13.0 * s, 110.0 * s, 22.0 * s),
+        11.5 * s,
+        false,
+        HAlign::Left,
+        p.text_secondary,
+    );
+
+    let ref_btn_w = 30.0 * s;
+    let ref_btn_h = 30.0 * s;
+    let ref_btn_x = width - pad_x - ref_btn_w;
+    let ref_btn_y = (header_h - ref_btn_h) * 0.5;
+    state.refresh_rect = HitRect {
+        x: ref_btn_x,
+        y: ref_btn_y,
+        w: ref_btn_w,
+        h: ref_btn_h,
+    };
+    if state.hover == HoverTarget::Refresh {
+        canvas.fill_rounded_rect(
+            ref_btn_x,
+            ref_btn_y,
+            ref_btn_w,
+            ref_btn_h,
+            7.0 * s,
+            p.hover_bg,
+        );
+    }
+    canvas.draw_refresh_icon(
+        ref_btn_x + 6.0 * s,
+        ref_btn_y + 6.0 * s,
+        18.0 * s,
+        if state.view.is_refreshing {
+            p.accent_charging
+        } else {
+            p.text_secondary
+        },
+    );
+
+    // Device cards
+    let mut cursor_y = header_h + PAD_TOP_LIST * s;
+    let card_w = width - pad_x * 2.0;
+    if state.view.snapshots.is_empty() {
+        let empty_h = 84.0 * s;
+        canvas.fill_rounded_rect(pad_x, cursor_y, card_w, empty_h, 10.0 * s, p.card_bg);
+        canvas.stroke_rounded_rect(
+            BoxRect::new(pad_x, cursor_y, card_w, empty_h),
+            10.0 * s,
+            1.0 * s,
+            p.card_border,
+        );
+        canvas.draw_text(
+            "未检测到已适配的 2.4G 外设",
+            BoxRect::new(
+                pad_x + 14.0 * s,
+                cursor_y + 18.0 * s,
+                card_w - 28.0 * s,
+                22.0 * s,
+            ),
+            13.0 * s,
+            true,
+            HAlign::Center,
+            p.text_primary,
+        );
+        canvas.draw_text(
+            "可运行 hidbat --scan 查看本机 HID 并在 devices.local.toml 中添加",
+            BoxRect::new(
+                pad_x + 14.0 * s,
+                cursor_y + 44.0 * s,
+                card_w - 28.0 * s,
+                20.0 * s,
+            ),
+            11.0 * s,
+            false,
+            HAlign::Center,
+            p.text_muted,
+        );
+    } else {
+        let now = now_epoch_secs();
+        for snap in state.view.snapshots.iter().take(6) {
+            draw_device_card(
+                canvas,
+                snap,
+                pad_x,
+                cursor_y,
+                card_w,
+                CARD_H * s,
+                s,
+                &p,
+                now,
+            );
+            cursor_y += (CARD_H + CARD_GAP) * s;
+        }
+    }
+
+    // Footer bar
+    let footer_y = height - footer_h;
+    canvas.draw_line(0.0, footer_y, width, footer_y, 1.0 * s, p.divider);
+
+    let interval_label = format_interval_zh(state.view.poll_interval_secs);
+    let interval_w = 108.0 * s;
+    let btn_h = 26.0 * s;
+    let btn_y = footer_y + (footer_h - btn_h) * 0.5;
+    state.interval_rect = HitRect {
+        x: pad_x - 4.0 * s,
+        y: btn_y,
+        w: interval_w,
+        h: btn_h,
+    };
+    if state.hover == HoverTarget::Interval {
+        canvas.fill_rounded_rect(
+            state.interval_rect.x,
+            state.interval_rect.y,
+            state.interval_rect.w,
+            state.interval_rect.h,
+            6.0 * s,
+            p.hover_bg,
+        );
+    }
+    canvas.draw_text(
+        &interval_label,
+        BoxRect::new(pad_x + 2.0 * s, btn_y, interval_w - 6.0 * s, btn_h),
+        11.5 * s,
+        false,
+        HAlign::Left,
+        p.text_secondary,
+    );
+
+    let auto_w = 94.0 * s;
+    let auto_x = width - pad_x - auto_w;
+    state.autostart_rect = HitRect {
+        x: auto_x,
+        y: btn_y,
+        w: auto_w,
+        h: btn_h,
+    };
+    if state.hover == HoverTarget::Autostart {
+        canvas.fill_rounded_rect(auto_x, btn_y, auto_w, btn_h, 6.0 * s, p.hover_bg);
+    }
+    let box_sz = 14.0 * s;
+    let box_x = auto_x + 6.0 * s;
+    let box_y = btn_y + (btn_h - box_sz) * 0.5;
+    if state.view.autostart_enabled {
+        canvas.fill_rounded_rect(box_x, box_y, box_sz, box_sz, 3.5 * s, p.pill_on_bg);
+        canvas.draw_check_icon(
+            box_x + 1.0 * s,
+            box_y + 1.0 * s,
+            box_sz - 2.0 * s,
+            p.pill_on_text,
+        );
+    } else {
+        canvas.stroke_rounded_rect(
+            BoxRect::new(box_x, box_y, box_sz, box_sz),
+            3.5 * s,
+            1.2 * s,
+            p.text_muted,
+        );
+    }
+    canvas.draw_text(
+        "开机自启",
+        BoxRect::new(
+            box_x + box_sz + 6.0 * s,
+            btn_y,
+            auto_w - box_sz - 12.0 * s,
+            btn_h,
+        ),
+        11.5 * s,
+        false,
+        HAlign::Left,
+        if state.view.autostart_enabled {
+            p.text_primary
+        } else {
+            p.text_secondary
+        },
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_device_card(
+    canvas: &Canvas,
+    snap: &DeviceSnapshot,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    s: f32,
+    p: &Palette,
+    now: u64,
+) {
+    canvas.fill_rounded_rect(x, y, w, h, 10.0 * s, p.card_bg);
+    canvas.stroke_rounded_rect(BoxRect::new(x, y, w, h), 10.0 * s, 1.0 * s, p.card_border);
+
+    let accent = p.level_color(
+        snap.reading.percent,
+        snap.reading.charge,
+        &snap.reading.status,
+    );
+
+    // Left icon badge
+    let badge_sz = 38.0 * s;
+    let badge_x = x + 12.0 * s;
+    let badge_y = y + (h - badge_sz) * 0.5;
+    canvas.fill_rounded_rect(
+        badge_x,
+        badge_y,
+        badge_sz,
+        badge_sz,
+        9.0 * s,
+        p.icon_badge_bg,
+    );
+    canvas.draw_device_icon(
+        snap.kind,
+        badge_x + 8.0 * s,
+        badge_y + 8.0 * s,
+        22.0 * s,
+        if snap.is_live() {
+            p.text_primary
+        } else {
+            p.text_muted
+        },
+    );
+
+    // Content area right of badge
+    let content_x = badge_x + badge_sz + 12.0 * s;
+    let content_w = w - (content_x - x) - 14.0 * s;
+
+    // Row 1: Device name + right-aligned percentage
+    let pct_w = 56.0 * s;
+    canvas.draw_text(
+        &snap.name,
+        BoxRect::new(
+            content_x,
+            y + 10.0 * s,
+            content_w - pct_w - 4.0 * s,
+            21.0 * s,
+        ),
+        13.2 * s,
+        true,
+        HAlign::Left,
+        p.text_primary,
+    );
+
+    let pct_str = match (&snap.reading.status, snap.reading.percent) {
+        (ReadStatus::Online, Some(val)) => format!("{val}%"),
+        _ => "--".to_string(),
+    };
+    if matches!(snap.reading.charge, ChargeState::Charging) {
+        let bolt_x = content_x + content_w - (pct_str.len() as f32 * 9.5 + 16.0) * s;
+        canvas.draw_bolt_icon(bolt_x, y + 13.0 * s, 14.0 * s, p.accent_charging);
+    }
+    canvas.draw_text(
+        &pct_str,
+        BoxRect::new(content_x + content_w - pct_w, y + 9.0 * s, pct_w, 22.0 * s),
+        15.0 * s,
+        true,
+        HAlign::Right,
+        accent,
+    );
+
+    // Row 2: Pill progress bar
+    let bar_y = y + 38.0 * s;
+    let bar_h = 6.5 * s;
+    canvas.fill_rounded_rect(content_x, bar_y, content_w, bar_h, bar_h * 0.5, p.bar_track);
+    if let Some(pct) = snap.display_percent() {
+        let frac = (pct as f32 / 100.0).clamp(0.0, 1.0);
+        let fill_w = (content_w * frac).max(bar_h);
+        let fill_color = if snap.is_live() {
+            accent
+        } else {
+            p.accent_sleep
+        };
+        canvas.fill_rounded_rect(content_x, bar_y, fill_w, bar_h, bar_h * 0.5, fill_color);
+    }
+
+    // Row 3: Status caption + relative update time
+    let status_y = y + 50.0 * s;
+    let time_w = 64.0 * s;
+    canvas.draw_text(
+        &snap.status_text_zh(),
+        BoxRect::new(content_x, status_y, content_w - time_w, 18.0 * s),
+        11.0 * s,
+        false,
+        HAlign::Left,
+        p.text_secondary,
+    );
+    let ago = format_relative_time(now, snap.updated_at);
+    canvas.draw_text(
+        &ago,
+        BoxRect::new(content_x + content_w - time_w, status_y, time_w, 18.0 * s),
+        10.5 * s,
+        false,
+        HAlign::Right,
+        p.text_muted,
+    );
+}
+
+fn format_interval_zh(secs: u64) -> String {
+    if secs < 60 {
+        format!("每 {secs} 秒刷新")
+    } else if secs.is_multiple_of(60) {
+        format!("每 {} 分钟刷新", secs / 60)
+    } else {
+        format!("每 {secs} 秒刷新")
+    }
+}
+
+fn format_relative_time(now: u64, ts: u64) -> String {
+    if ts == 0 || now <= ts {
+        return "刚刚".to_string();
+    }
+    let diff = now - ts;
+    if diff < 15 {
+        "刚刚".to_string()
+    } else if diff < 60 {
+        format!("{diff} 秒前")
+    } else if diff < 3600 {
+        format!("{} 分钟前", diff / 60)
+    } else {
+        format!("{} 小时前", diff / 3600)
+    }
+}
+
+fn to_wide(text: &str) -> Vec<u16> {
+    OsStr::new(text)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
+}

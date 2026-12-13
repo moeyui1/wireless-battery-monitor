@@ -109,7 +109,9 @@ impl DeviceRegistry {
                 if let Ok(content) = std::fs::read_to_string(&path) {
                     match toml::from_str::<DeviceFile>(&content) {
                         Ok(parsed) => merge_specs(&mut specs, &mut by_id, parsed.devices),
-                        Err(err) => eprintln!("warning: ignoring invalid {}: {err}", path.display()),
+                        Err(err) => {
+                            eprintln!("warning: ignoring invalid {}: {err}", path.display())
+                        }
                     }
                 }
             }
@@ -118,13 +120,7 @@ impl DeviceRegistry {
         Ok(Self { specs })
     }
 
-    pub fn from_toml_str(content: &str) -> Result<Self, String> {
-        let parsed: DeviceFile = toml::from_str(content).map_err(|err| err.to_string())?;
-        Ok(Self {
-            specs: parsed.devices,
-        })
-    }
-
+    #[cfg(test)]
     pub fn specs(&self) -> &[DeviceSpec] {
         &self.specs
     }
@@ -186,6 +182,27 @@ mod tests {
     fn builtin_catalog_loads_and_matches_known_devices() {
         let registry = DeviceRegistry::load_default().expect("builtin catalog must parse");
         assert!(registry.specs().len() >= 4);
+
+        let mut merged = registry.specs().to_vec();
+        let mut by_id: HashMap<String, usize> = merged
+            .iter()
+            .enumerate()
+            .map(|(idx, item)| (item.id.clone(), idx))
+            .collect();
+        let override_file: DeviceFile = toml::from_str(
+            r#"
+            [[devices]]
+            id = "razer-basilisk-v3-pro-wireless"
+            name = "My Basilisk"
+            kind = "mouse"
+            vendor_id = 0x1532
+            product_id = 0x00AB
+            protocol = "razer90"
+            "#,
+        )
+        .expect("override toml");
+        merge_specs(&mut merged, &mut by_id, override_file.devices);
+        assert_eq!(merged[0].name, "My Basilisk");
 
         let interfaces = vec![
             HidInterfaceInfo {

@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod autostart;
 mod config;
 mod hid;
@@ -5,19 +7,51 @@ mod model;
 mod monitor;
 mod protocols;
 mod registry;
+#[cfg(windows)]
+mod ui;
 
 use crate::hid::win32::enumerate_hid;
 use crate::monitor::MonitorEngine;
 use crate::registry::DeviceRegistry;
 use std::collections::BTreeMap;
 
+#[cfg(windows)]
+fn attach_parent_console_if_needed() {
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::System::Console::{
+        AttachConsole, GetStdHandle, ATTACH_PARENT_PROCESS, STD_OUTPUT_HANDLE,
+    };
+    unsafe {
+        let handle = GetStdHandle(STD_OUTPUT_HANDLE);
+        if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+            let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let debug = args.iter().any(|arg| arg == "--debug");
     let json = args.iter().any(|arg| arg == "--json");
+    let cli_mode = args.iter().any(|arg| {
+        matches!(
+            arg.as_str(),
+            "--help" | "-h" | "--version" | "-V" | "--scan" | "--once"
+        )
+    });
+
+    #[cfg(windows)]
+    if cli_mode || debug {
+        attach_parent_console_if_needed();
+    }
 
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         print_help();
+        return;
+    }
+
+    if args.iter().any(|arg| arg == "--version" || arg == "-V") {
+        println!("hidbat {}", env!("CARGO_PKG_VERSION"));
         return;
     }
 
@@ -31,7 +65,12 @@ fn main() {
         return;
     }
 
-    run_once(json, debug);
+    #[cfg(windows)]
+    if let Err(err) = ui::run_tray_app(debug) {
+        attach_parent_console_if_needed();
+        eprintln!("hidbat failed: {err}");
+        std::process::exit(1);
+    }
 }
 
 fn print_help() {
@@ -41,7 +80,9 @@ fn print_help() {
     println!("  hidbat                Start tray monitor with Win11 flyout");
     println!("  hidbat --once         Read matched devices once and print");
     println!("  hidbat --once --json  Read matched devices once as JSON");
-    println!("  hidbat --scan         Enumerate all HID interfaces (read-only, for adding devices)");
+    println!(
+        "  hidbat --scan         Enumerate all HID interfaces (read-only, for adding devices)"
+    );
     println!("  hidbat --debug        Print raw TX/RX frames to stderr");
 }
 

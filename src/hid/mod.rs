@@ -72,7 +72,11 @@ pub mod mock {
             Ok(())
         }
 
-        fn read_input(&mut self, _len: usize, _timeout: Duration) -> Result<Option<Vec<u8>>, String> {
+        fn read_input(
+            &mut self,
+            _len: usize,
+            _timeout: Duration,
+        ) -> Result<Option<Vec<u8>>, String> {
             self.input_replies.pop_front().unwrap_or(Ok(None))
         }
 

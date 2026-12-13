@@ -187,7 +187,9 @@ pub struct DeviceMutexGuard {
 impl DeviceMutexGuard {
     pub fn acquire(vendor_id: u16, product_id: u16, timeout_ms: u32) -> Result<Self, String> {
         unsafe {
-            let name = to_wide(&format!("Local\\hidbat_dev_{vendor_id:04X}_{product_id:04X}"));
+            let name = to_wide(&format!(
+                "Local\\hidbat_dev_{vendor_id:04X}_{product_id:04X}"
+            ));
             let handle = CreateMutexW(null(), 0, name.as_ptr());
             if handle.is_null() {
                 return Err(format!("CreateMutexW failed ({})", GetLastError()));

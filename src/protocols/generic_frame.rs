@@ -24,7 +24,7 @@ struct FrameParams {
 
 fn parse_hex(text: &str) -> Result<Vec<u8>, String> {
     let clean: String = text.chars().filter(|ch| !ch.is_whitespace()).collect();
-    if clean.len() % 2 != 0 {
+    if !clean.len().is_multiple_of(2) {
         return Err(format!("invalid hex length: '{text}'"));
     }
     let mut out = Vec::with_capacity(clean.len() / 2);
@@ -130,7 +130,9 @@ impl FrameParams {
         }
         if !self.reply_prefix.is_empty() {
             let end = self.reply_match_offset + self.reply_prefix.len();
-            if reply.len() < end || &reply[self.reply_match_offset..end] != self.reply_prefix.as_slice() {
+            if reply.len() < end
+                || &reply[self.reply_match_offset..end] != self.reply_prefix.as_slice()
+            {
                 return None;
             }
         }

@@ -111,29 +111,19 @@ impl ProtocolDriver for Razer90Driver {
             .map(|val| val as u8)
             .unwrap_or(0x1F);
 
-        let bat_resp = match Self::query_command(
-            transport,
-            tx_id,
-            CMD_CLASS_POWER,
-            CMD_GET_BATTERY,
-            debug,
-        ) {
-            Ok(Some(resp)) => resp,
-            Ok(None) => return BatteryReading::sleeping("鼠标休眠或未唤醒"),
-            Err(err) => return BatteryReading::error(err),
-        };
+        let bat_resp =
+            match Self::query_command(transport, tx_id, CMD_CLASS_POWER, CMD_GET_BATTERY, debug) {
+                Ok(Some(resp)) => resp,
+                Ok(None) => return BatteryReading::sleeping("鼠标休眠或未唤醒"),
+                Err(err) => return BatteryReading::error(err),
+            };
 
         let raw_level = bat_resp[10];
-        let charging = match Self::query_command(
-            transport,
-            tx_id,
-            CMD_CLASS_POWER,
-            CMD_GET_CHARGING,
-            debug,
-        ) {
-            Ok(Some(resp)) => Some(resp[10] != 0),
-            _ => None,
-        };
+        let charging =
+            match Self::query_command(transport, tx_id, CMD_CLASS_POWER, CMD_GET_CHARGING, debug) {
+                Ok(Some(resp)) => Some(resp[10] != 0),
+                _ => None,
+            };
 
         if raw_level == 0 && charging != Some(true) {
             return BatteryReading::sleeping("鼠标休眠或已关机");

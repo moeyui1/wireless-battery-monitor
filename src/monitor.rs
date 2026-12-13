@@ -36,13 +36,18 @@ impl MonitorEngine {
             let spec = &item.spec;
             let reading = match driver_for(&spec.protocol) {
                 Some(driver) => {
-                    let _guard = match DeviceMutexGuard::acquire(spec.vendor_id, spec.product_id, 2000) {
-                        Ok(guard) => guard,
-                        Err(err) => {
-                            snapshots.push(self.build_snapshot(spec, BatteryReading::error(err), now));
-                            continue;
-                        }
-                    };
+                    let _guard =
+                        match DeviceMutexGuard::acquire(spec.vendor_id, spec.product_id, 2000) {
+                            Ok(guard) => guard,
+                            Err(err) => {
+                                snapshots.push(self.build_snapshot(
+                                    spec,
+                                    BatteryReading::error(err),
+                                    now,
+                                ));
+                                continue;
+                            }
+                        };
                     match Win32HidTransport::open(&item.interface.path, driver.access_mode(spec)) {
                         Ok(mut transport) => driver.read_battery(&mut transport, spec, debug),
                         Err(err) => BatteryReading::error(err),
@@ -103,7 +108,10 @@ impl MonitorEngine {
             let Some(percent) = snap.reading.percent else {
                 continue;
             };
-            if matches!(snap.reading.charge, ChargeState::Charging | ChargeState::Full) {
+            if matches!(
+                snap.reading.charge,
+                ChargeState::Charging | ChargeState::Full
+            ) {
                 self.notified_tier.remove(&snap.id);
                 continue;
             }
@@ -129,5 +137,62 @@ impl MonitorEngine {
             }
         }
         events
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::DeviceKind;
+
+    fn make_snap(id: &str, percent: u8, charge: ChargeState) -> DeviceSnapshot {
+        DeviceSnapshot {
+            id: id.into(),
+            name: "Demo Mouse".into(),
+            kind: DeviceKind::Mouse,
+            vendor_id: 0x1532,
+            product_id: 0x00AB,
+            protocol: "razer90".into(),
+            reading: BatteryReading::online(percent, charge),
+            updated_at: 100,
+            last_good_percent: Some(percent),
+            last_good_at: Some(100),
+        }
+    }
+
+    #[test]
+    fn low_battery_alerts_deduplicate_and_reset_on_charge() {
+        let registry = DeviceRegistry::load_default().expect("registry");
+        let mut engine = MonitorEngine::new(registry);
+
+        assert!(engine
+            .evaluate_alerts(&[make_snap("m1", 25, ChargeState::Discharging)], 20, 10)
+            .is_empty());
+
+        let first =
+            engine.evaluate_alerts(&[make_snap("m1", 19, ChargeState::Discharging)], 20, 10);
+        assert_eq!(first.len(), 1);
+        assert!(!first[0].critical);
+
+        // Same tier should not notify again
+        assert!(engine
+            .evaluate_alerts(&[make_snap("m1", 18, ChargeState::Discharging)], 20, 10)
+            .is_empty());
+
+        // Dropping into critical triggers critical alert once
+        let crit = engine.evaluate_alerts(&[make_snap("m1", 9, ChargeState::Discharging)], 20, 10);
+        assert_eq!(crit.len(), 1);
+        assert!(crit[0].critical);
+        assert!(engine
+            .evaluate_alerts(&[make_snap("m1", 8, ChargeState::Discharging)], 20, 10)
+            .is_empty());
+
+        // Charging resets notification state
+        assert!(engine
+            .evaluate_alerts(&[make_snap("m1", 15, ChargeState::Charging)], 20, 10)
+            .is_empty());
+        let again =
+            engine.evaluate_alerts(&[make_snap("m1", 19, ChargeState::Discharging)], 20, 10);
+        assert_eq!(again.len(), 1);
     }
 }

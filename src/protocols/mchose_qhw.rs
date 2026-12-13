@@ -158,7 +158,9 @@ mod tests {
     fn parses_real_g87_v3_capture() {
         let mut transport = MockTransport::default();
         let mut reply = vec![0u8; 64];
-        let capture = [0x4d, 0x01, 0x03, 0x02, 0x04, 0x09, 0x00, 0x01, 0x00, 0x3f, 0x32];
+        let capture = [
+            0x4d, 0x01, 0x03, 0x02, 0x04, 0x09, 0x00, 0x01, 0x00, 0x3f, 0x32,
+        ];
         reply[..capture.len()].copy_from_slice(&capture);
         transport.input_replies.push_back(Ok(Some(reply)));
 
@@ -172,7 +174,9 @@ mod tests {
     fn rejects_corrupted_checksum_and_handles_timeout() {
         let mut transport = MockTransport::default();
         let mut bad = vec![0u8; 64];
-        let capture = [0x4d, 0x01, 0x03, 0x02, 0x04, 0x09, 0x00, 0x01, 0x01, 0x50, 0xFF];
+        let capture = [
+            0x4d, 0x01, 0x03, 0x02, 0x04, 0x09, 0x00, 0x01, 0x01, 0x50, 0xFF,
+        ];
         bad[..capture.len()].copy_from_slice(&capture);
         transport.input_replies.push_back(Ok(Some(bad)));
 
