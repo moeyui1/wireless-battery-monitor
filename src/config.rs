@@ -14,6 +14,10 @@ pub struct AppConfig {
     pub monitor_bluetooth: bool,
     #[serde(default = "default_true")]
     pub auto_check_updates: bool,
+    #[serde(default = "default_true")]
+    pub taskbar_pill: bool,
+    #[serde(default)]
+    pub pill_offset_x: i32,
     #[serde(default)]
     pub language: LanguagePref,
     #[serde(default = "default_low_threshold")]
@@ -46,6 +50,8 @@ impl Default for AppConfig {
             pause_on_fullscreen: true,
             monitor_bluetooth: true,
             auto_check_updates: true,
+            taskbar_pill: true,
+            pill_offset_x: 0,
             language: LanguagePref::Auto,
             low_battery_threshold: default_low_threshold(),
             critical_battery_threshold: default_critical_threshold(),

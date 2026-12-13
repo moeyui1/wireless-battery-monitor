@@ -38,6 +38,7 @@ pub const CMD_TOGGLE_AUTOSTART: u32 = 1021;
 pub const CMD_TOGGLE_PAUSE_FULLSCREEN: u32 = 1022;
 pub const CMD_TOGGLE_BLUETOOTH: u32 = 1023;
 pub const CMD_TOGGLE_AUTO_UPDATE: u32 = 1024;
+pub const CMD_TOGGLE_TASKBAR_PILL: u32 = 1025;
 pub const CMD_EXIT: u32 = 1099;
 
 #[derive(PartialEq, Eq)]
@@ -253,6 +254,12 @@ impl TrayIcon {
                 AppendMenuW(menu, MF_POPUP, lang_menu as usize, lang_label.as_ptr());
             }
 
+            append_item(
+                menu,
+                CMD_TOGGLE_TASKBAR_PILL,
+                lang.menu_taskbar_pill(),
+                config.taskbar_pill,
+            );
             append_item(
                 menu,
                 CMD_TOGGLE_BLUETOOTH,

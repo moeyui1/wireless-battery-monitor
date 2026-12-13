@@ -276,6 +276,13 @@ impl Lang {
         }
     }
 
+    pub fn menu_taskbar_pill(self) -> &'static str {
+        match self {
+            Self::Zh => "任务栏胶囊",
+            Self::En => "Taskbar Capsule",
+        }
+    }
+
     pub fn menu_pause_fullscreen(self) -> &'static str {
         match self {
             Self::Zh => "全屏时暂停轮询",

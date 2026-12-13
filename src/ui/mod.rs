@@ -1,5 +1,6 @@
 mod flyout;
 mod gdiplus;
+mod pill;
 mod theme;
 mod tray;
 
@@ -15,10 +16,12 @@ use flyout::{
     WM_APP_FLYOUT_HIDDEN, WM_APP_FLYOUT_REFRESH, WM_APP_FLYOUT_TOGGLE_AUTOSTART,
 };
 use gdiplus::GdiPlusSession;
+use pill::{TaskbarPillWindow, WM_APP_PILL_CLICK, WM_APP_PILL_OFFSET_CHANGED, WM_APP_PILL_RCLICK};
 use std::ffi::OsStr;
 use std::mem::{size_of, zeroed};
 use std::os::windows::ffi::OsStrExt;
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::Instant;
@@ -26,10 +29,10 @@ use tray::{
     TrayIcon, CMD_CHECK_OR_APPLY_UPDATE, CMD_EXIT, CMD_INTERVAL_120, CMD_INTERVAL_300,
     CMD_INTERVAL_60, CMD_INTERVAL_600, CMD_LANG_AUTO, CMD_LANG_EN, CMD_LANG_ZH, CMD_OPEN_FLYOUT,
     CMD_REFRESH_NOW, CMD_RELOAD_CONFIG, CMD_TOGGLE_AUTOSTART, CMD_TOGGLE_AUTO_UPDATE,
-    CMD_TOGGLE_BLUETOOTH, CMD_TOGGLE_NOTIFY, CMD_TOGGLE_PAUSE_FULLSCREEN,
+    CMD_TOGGLE_BLUETOOTH, CMD_TOGGLE_NOTIFY, CMD_TOGGLE_PAUSE_FULLSCREEN, CMD_TOGGLE_TASKBAR_PILL,
 };
 use windows_sys::Win32::Foundation::{
-    CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, WPARAM,
+    CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::{
@@ -37,6 +40,7 @@ use windows_sys::Win32::System::Threading::{
     SetThreadInformation, ThreadPowerThrottling, THREAD_POWER_THROTTLING_CURRENT_VERSION,
     THREAD_POWER_THROTTLING_EXECUTION_SPEED, THREAD_POWER_THROTTLING_STATE,
 };
+use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows_sys::Win32::UI::HiDpi::{
     GetDpiForSystem, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
@@ -47,16 +51,20 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
     GetWindowLongPtrW, KillTimer, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW,
-    RegisterWindowMessageW, SetTimer, SetWindowLongPtrW, TranslateMessage, GWLP_USERDATA,
-    HWND_BROADCAST, IDYES, MB_ICONINFORMATION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MSG,
-    WM_CONTEXTMENU, WM_DESTROY, WM_DEVICECHANGE, WM_LBUTTONUP, WM_RBUTTONUP, WM_SETTINGCHANGE,
-    WM_TIMER, WNDCLASSEXW, WS_OVERLAPPED,
+    RegisterWindowMessageW, SetTimer, SetWindowLongPtrW, TranslateMessage, EVENT_SYSTEM_FOREGROUND,
+    GWLP_USERDATA, HWND_BROADCAST, IDYES, MB_ICONINFORMATION, MB_SETFOREGROUND, MB_TOPMOST,
+    MB_YESNO, MSG, WINEVENT_OUTOFCONTEXT, WM_CONTEXTMENU, WM_DESTROY, WM_DEVICECHANGE,
+    WM_DISPLAYCHANGE, WM_LBUTTONUP, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW,
+    WS_OVERLAPPED,
 };
 
 const WM_APP_TRAY: u32 = 0x8000 + 1;
 const WM_APP_POLL_DONE: u32 = 0x8000 + 2;
 const WM_APP_UPDATE_CHECK_DONE: u32 = 0x8000 + 3;
 const WM_APP_UPDATE_APPLY_DONE: u32 = 0x8000 + 4;
+const WM_APP_FOREGROUND_CHANGED: u32 = 0x8000 + 5;
+
+static CONTROLLER_HWND_GLOBAL: AtomicUsize = AtomicUsize::new(0);
 
 const TIMER_POLL_ID: usize = 1;
 const TIMER_DEVICE_DEBOUNCE_ID: usize = 2;
@@ -86,6 +94,7 @@ struct AppController {
     hwnd: HWND,
     tray: TrayIcon,
     flyout: FlyoutWindow,
+    pill: TaskbarPillWindow,
     config: AppConfig,
     shared: Arc<Mutex<SharedPollResult>>,
     worker_tx: mpsc::Sender<WorkerCmd>,
@@ -314,6 +323,7 @@ impl AppController {
         match result {
             Ok(ApplyOutcome::Restarting) => unsafe {
                 self.tray.remove();
+                self.pill.destroy();
                 self.flyout.destroy();
                 DestroyWindow(self.hwnd);
             },
@@ -338,13 +348,14 @@ impl AppController {
         }
     }
 
-    fn toggle_flyout(&mut self) {
+    fn toggle_flyout(&mut self, anchor: Option<RECT>) {
         if self.flyout.is_visible() {
             self.flyout.hide();
             trim_working_set();
         } else if !self.flyout.recently_hidden() {
             self.flyout.update(self.build_view_model());
-            self.flyout.show_near(self.tray.anchor_rect());
+            self.flyout
+                .show_near(anchor.or_else(|| self.tray.anchor_rect()));
             if self.missed_poll_while_paused {
                 self.missed_poll_while_paused = false;
                 self.trigger_poll(false);
@@ -355,12 +366,76 @@ impl AppController {
 
     fn open_flyout(&mut self) {
         self.flyout.update(self.build_view_model());
-        self.flyout.show_near(self.tray.anchor_rect());
+        let anchor = self.pill.anchor_rect().or_else(|| self.tray.anchor_rect());
+        self.flyout.show_near(anchor);
         if self.missed_poll_while_paused {
             self.missed_poll_while_paused = false;
             self.trigger_poll(false);
         }
         self.trigger_update_check(false);
+    }
+
+    fn show_context_menu(&mut self) {
+        self.flyout.hide();
+        let avail_tag = self
+            .available_update
+            .as_ref()
+            .map(|info| info.tag_name.as_str());
+        let cmd = self.tray.show_context_menu(
+            &self.config,
+            autostart::is_enabled(),
+            self.lang(),
+            avail_tag,
+        );
+        match cmd {
+            CMD_OPEN_FLYOUT => self.open_flyout(),
+            CMD_REFRESH_NOW => self.trigger_poll(true),
+            CMD_RELOAD_CONFIG => self.reload_device_registry(),
+            CMD_CHECK_OR_APPLY_UPDATE => {
+                if self.available_update.is_some() {
+                    self.prompt_and_apply_update();
+                } else {
+                    self.trigger_update_check(true);
+                }
+            }
+            CMD_INTERVAL_60 => self.set_poll_interval(60),
+            CMD_INTERVAL_120 => self.set_poll_interval(120),
+            CMD_INTERVAL_300 => self.set_poll_interval(300),
+            CMD_INTERVAL_600 => self.set_poll_interval(600),
+            CMD_LANG_AUTO => self.set_language(LanguagePref::Auto),
+            CMD_LANG_EN => self.set_language(LanguagePref::En),
+            CMD_LANG_ZH => self.set_language(LanguagePref::Zh),
+            CMD_TOGGLE_TASKBAR_PILL => {
+                self.config.taskbar_pill = !self.config.taskbar_pill;
+                let _ = self.config.save();
+                self.pill.set_enabled(self.config.taskbar_pill);
+            }
+            CMD_TOGGLE_BLUETOOTH => {
+                self.config.monitor_bluetooth = !self.config.monitor_bluetooth;
+                let _ = self.config.save();
+                self.trigger_poll(false);
+            }
+            CMD_TOGGLE_PAUSE_FULLSCREEN => {
+                self.config.pause_on_fullscreen = !self.config.pause_on_fullscreen;
+                let _ = self.config.save();
+            }
+            CMD_TOGGLE_AUTO_UPDATE => {
+                self.config.auto_check_updates = !self.config.auto_check_updates;
+                let _ = self.config.save();
+            }
+            CMD_TOGGLE_NOTIFY => {
+                self.config.low_battery_notify = !self.config.low_battery_notify;
+                let _ = self.config.save();
+            }
+            CMD_TOGGLE_AUTOSTART => self.toggle_autostart(),
+            CMD_EXIT => unsafe {
+                self.tray.remove();
+                self.pill.destroy();
+                self.flyout.destroy();
+                DestroyWindow(self.hwnd);
+            },
+            _ => {}
+        }
     }
 
     fn on_poll_done(&mut self) {
@@ -374,6 +449,7 @@ impl AppController {
         let dpi = unsafe { GetDpiForSystem().max(96) };
         let lang = self.lang();
         self.tray.add_or_update(&self.snapshots, dpi, lang);
+        self.pill.update_snapshots(self.snapshots.clone());
         self.flyout.update(self.build_view_model());
 
         if self.config.low_battery_notify {
@@ -518,6 +594,7 @@ pub fn run_tray_app(debug: bool) -> Result<(), String> {
         is_updating: false,
     };
     let flyout = FlyoutWindow::create(hwnd, initial_vm)?;
+    let pill = TaskbarPillWindow::create(hwnd, config.taskbar_pill, config.pill_offset_x)?;
     let mut tray = TrayIcon::new(hwnd, WM_APP_TRAY);
     let dpi = unsafe { GetDpiForSystem().max(96) };
     tray.add_or_update(&[], dpi, Lang::resolve(config.language));
@@ -527,6 +604,7 @@ pub fn run_tray_app(debug: bool) -> Result<(), String> {
         hwnd,
         tray,
         flyout,
+        pill,
         config,
         shared,
         worker_tx: worker_tx.clone(),
@@ -550,6 +628,18 @@ pub fn run_tray_app(debug: bool) -> Result<(), String> {
         );
         SetTimer(hwnd, TIMER_POLL_ID, poll_ms, None);
     }
+    CONTROLLER_HWND_GLOBAL.store(hwnd as usize, Ordering::Relaxed);
+    let fg_hook: HWINEVENTHOOK = unsafe {
+        SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_FOREGROUND,
+            null_mut(),
+            Some(foreground_event_proc),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT,
+        )
+    };
 
     controller.trigger_poll(true);
 
@@ -559,14 +649,34 @@ pub fn run_tray_app(debug: bool) -> Result<(), String> {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        if !fg_hook.is_null() {
+            UnhookWinEvent(fg_hook);
+        }
+        CONTROLLER_HWND_GLOBAL.store(0, Ordering::Relaxed);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
     }
 
     controller.tray.remove();
+    controller.pill.destroy();
     controller.flyout.destroy();
     let _ = worker_tx.send(WorkerCmd::Shutdown);
     let _ = worker.join();
     Ok(())
+}
+
+unsafe extern "system" fn foreground_event_proc(
+    _hook: HWINEVENTHOOK,
+    _event: u32,
+    _hwnd: HWND,
+    _id_object: i32,
+    _id_child: i32,
+    _id_event_thread: u32,
+    _time: u32,
+) {
+    let target = CONTROLLER_HWND_GLOBAL.load(Ordering::Relaxed);
+    if target != 0 {
+        PostMessageW(target as HWND, WM_APP_FOREGROUND_CHANGED, 0, 0);
+    }
 }
 
 unsafe extern "system" fn controller_wndproc(
@@ -591,6 +701,7 @@ unsafe extern "system" fn controller_wndproc(
     if msg == ctrl.msg_taskbar_created {
         let dpi = GetDpiForSystem().max(96);
         ctrl.tray.recreate(&ctrl.snapshots, dpi, ctrl.lang());
+        ctrl.pill.sync(true);
         return 0;
     }
     if msg == ctrl.msg_activate {
@@ -602,65 +713,28 @@ unsafe extern "system" fn controller_wndproc(
         WM_APP_TRAY => {
             let event = (lparam & 0xFFFF) as u32;
             match event {
-                WM_LBUTTONUP => ctrl.toggle_flyout(),
-                WM_RBUTTONUP | WM_CONTEXTMENU => {
-                    ctrl.flyout.hide();
-                    let avail_tag = ctrl
-                        .available_update
-                        .as_ref()
-                        .map(|info| info.tag_name.as_str());
-                    let cmd = ctrl.tray.show_context_menu(
-                        &ctrl.config,
-                        autostart::is_enabled(),
-                        ctrl.lang(),
-                        avail_tag,
-                    );
-                    match cmd {
-                        CMD_OPEN_FLYOUT => ctrl.open_flyout(),
-                        CMD_REFRESH_NOW => ctrl.trigger_poll(true),
-                        CMD_RELOAD_CONFIG => ctrl.reload_device_registry(),
-                        CMD_CHECK_OR_APPLY_UPDATE => {
-                            if ctrl.available_update.is_some() {
-                                ctrl.prompt_and_apply_update();
-                            } else {
-                                ctrl.trigger_update_check(true);
-                            }
-                        }
-                        CMD_INTERVAL_60 => ctrl.set_poll_interval(60),
-                        CMD_INTERVAL_120 => ctrl.set_poll_interval(120),
-                        CMD_INTERVAL_300 => ctrl.set_poll_interval(300),
-                        CMD_INTERVAL_600 => ctrl.set_poll_interval(600),
-                        CMD_LANG_AUTO => ctrl.set_language(LanguagePref::Auto),
-                        CMD_LANG_EN => ctrl.set_language(LanguagePref::En),
-                        CMD_LANG_ZH => ctrl.set_language(LanguagePref::Zh),
-                        CMD_TOGGLE_BLUETOOTH => {
-                            ctrl.config.monitor_bluetooth = !ctrl.config.monitor_bluetooth;
-                            let _ = ctrl.config.save();
-                            ctrl.trigger_poll(false);
-                        }
-                        CMD_TOGGLE_PAUSE_FULLSCREEN => {
-                            ctrl.config.pause_on_fullscreen = !ctrl.config.pause_on_fullscreen;
-                            let _ = ctrl.config.save();
-                        }
-                        CMD_TOGGLE_AUTO_UPDATE => {
-                            ctrl.config.auto_check_updates = !ctrl.config.auto_check_updates;
-                            let _ = ctrl.config.save();
-                        }
-                        CMD_TOGGLE_NOTIFY => {
-                            ctrl.config.low_battery_notify = !ctrl.config.low_battery_notify;
-                            let _ = ctrl.config.save();
-                        }
-                        CMD_TOGGLE_AUTOSTART => ctrl.toggle_autostart(),
-                        CMD_EXIT => {
-                            ctrl.tray.remove();
-                            ctrl.flyout.destroy();
-                            DestroyWindow(hwnd);
-                        }
-                        _ => {}
-                    }
-                }
+                WM_LBUTTONUP => ctrl.toggle_flyout(None),
+                WM_RBUTTONUP | WM_CONTEXTMENU => ctrl.show_context_menu(),
                 _ => {}
             }
+            0
+        }
+        WM_APP_PILL_CLICK => {
+            let anchor = ctrl.pill.anchor_rect();
+            ctrl.toggle_flyout(anchor);
+            0
+        }
+        WM_APP_PILL_RCLICK => {
+            ctrl.show_context_menu();
+            0
+        }
+        WM_APP_PILL_OFFSET_CHANGED => {
+            ctrl.config.pill_offset_x = ctrl.pill.offset_x();
+            let _ = ctrl.config.save();
+            0
+        }
+        WM_APP_FOREGROUND_CHANGED => {
+            ctrl.pill.sync(false);
             0
         }
         WM_APP_POLL_DONE => {
@@ -697,6 +771,7 @@ unsafe extern "system" fn controller_wndproc(
         }
         WM_TIMER => {
             if wparam == TIMER_POLL_ID {
+                ctrl.pill.sync(false);
                 if should_pause_scheduled_poll(ctrl.config.pause_on_fullscreen) {
                     ctrl.missed_poll_while_paused = true;
                 } else {
@@ -719,9 +794,10 @@ unsafe extern "system" fn controller_wndproc(
             }
             0
         }
-        WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED => {
+        WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED | WM_DISPLAYCHANGE => {
             let dpi = GetDpiForSystem().max(96);
             ctrl.tray.add_or_update(&ctrl.snapshots, dpi, ctrl.lang());
+            ctrl.pill.sync(true);
             ctrl.flyout.refresh_theme();
             0
         }
