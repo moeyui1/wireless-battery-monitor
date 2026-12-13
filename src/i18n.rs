@@ -297,13 +297,6 @@ impl Lang {
         }
     }
 
-    pub fn menu_reset_capsule_pos(self) -> &'static str {
-        match self {
-            Self::Zh => "重置胶囊位置",
-            Self::En => "Reset Capsule Position",
-        }
-    }
-
     pub fn menu_mode_tray(self) -> &'static str {
         match self {
             Self::Zh => "系统托盘图标",

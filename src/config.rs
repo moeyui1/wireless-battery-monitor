@@ -36,8 +36,6 @@ pub struct AppConfig {
     #[serde(default)]
     pub capsule_anchor: CapsuleAnchor,
     #[serde(default)]
-    pub pill_offset_x: i32,
-    #[serde(default)]
     pub language: LanguagePref,
     #[serde(default = "default_low_threshold")]
     pub low_battery_threshold: u8,
@@ -71,7 +69,6 @@ impl Default for AppConfig {
             auto_check_updates: true,
             display_mode: DisplayMode::Capsule,
             capsule_anchor: CapsuleAnchor::TrayLeft,
-            pill_offset_x: 0,
             language: LanguagePref::Auto,
             low_battery_threshold: default_low_threshold(),
             critical_battery_threshold: default_critical_threshold(),

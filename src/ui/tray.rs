@@ -36,7 +36,6 @@ pub const CMD_LANG_ZH: u32 = 1017;
 pub const CMD_MODE_CAPSULE_TRAY: u32 = 1018;
 pub const CMD_MODE_TRAY: u32 = 1019;
 pub const CMD_MODE_CAPSULE_LEFT: u32 = 1025;
-pub const CMD_RESET_PILL_POS: u32 = 1026;
 pub const CMD_TOGGLE_NOTIFY: u32 = 1020;
 pub const CMD_TOGGLE_AUTOSTART: u32 = 1021;
 pub const CMD_TOGGLE_PAUSE_FULLSCREEN: u32 = 1022;
@@ -255,15 +254,6 @@ impl TrayIcon {
                     lang.menu_mode_tray(),
                     config.display_mode == DisplayMode::TrayIcon,
                 );
-                if config.display_mode == DisplayMode::Capsule && config.pill_offset_x != 0 {
-                    AppendMenuW(mode_menu, MF_SEPARATOR, 0, null());
-                    append_item(
-                        mode_menu,
-                        CMD_RESET_PILL_POS,
-                        lang.menu_reset_capsule_pos(),
-                        false,
-                    );
-                }
                 let mode_label = to_wide(lang.menu_display_mode());
                 AppendMenuW(menu, MF_POPUP, mode_menu as usize, mode_label.as_ptr());
             }

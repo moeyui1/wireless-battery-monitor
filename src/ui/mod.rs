@@ -16,10 +16,7 @@ use flyout::{
     WM_APP_FLYOUT_HIDDEN, WM_APP_FLYOUT_REFRESH, WM_APP_FLYOUT_TOGGLE_AUTOSTART,
 };
 use gdiplus::GdiPlusSession;
-use pill::{
-    PillStatus, TaskbarPillWindow, WM_APP_PILL_CLICK, WM_APP_PILL_OFFSET_CHANGED,
-    WM_APP_PILL_RCLICK,
-};
+use pill::{PillStatus, TaskbarPillWindow, WM_APP_PILL_CLICK, WM_APP_PILL_RCLICK};
 use std::ffi::OsStr;
 use std::mem::{size_of, zeroed};
 use std::os::windows::ffi::OsStrExt;
@@ -32,8 +29,8 @@ use tray::{
     TrayIcon, CMD_CHECK_OR_APPLY_UPDATE, CMD_EXIT, CMD_INTERVAL_120, CMD_INTERVAL_300,
     CMD_INTERVAL_60, CMD_INTERVAL_600, CMD_LANG_AUTO, CMD_LANG_EN, CMD_LANG_ZH,
     CMD_MODE_CAPSULE_LEFT, CMD_MODE_CAPSULE_TRAY, CMD_MODE_TRAY, CMD_OPEN_FLYOUT, CMD_REFRESH_NOW,
-    CMD_RELOAD_CONFIG, CMD_RESET_PILL_POS, CMD_TOGGLE_AUTOSTART, CMD_TOGGLE_AUTO_UPDATE,
-    CMD_TOGGLE_BLUETOOTH, CMD_TOGGLE_NOTIFY, CMD_TOGGLE_PAUSE_FULLSCREEN,
+    CMD_RELOAD_CONFIG, CMD_TOGGLE_AUTOSTART, CMD_TOGGLE_AUTO_UPDATE, CMD_TOGGLE_BLUETOOTH,
+    CMD_TOGGLE_NOTIFY, CMD_TOGGLE_PAUSE_FULLSCREEN,
 };
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM,
@@ -155,16 +152,12 @@ impl AppController {
     }
 
     fn set_capsule_mode(&mut self, anchor: CapsuleAnchor) {
-        let anchor_changed = self.config.capsule_anchor != anchor;
         self.config.display_mode = DisplayMode::Capsule;
         self.config.capsule_anchor = anchor;
-        if anchor_changed {
-            self.config.pill_offset_x = 0;
-        }
         let _ = self.config.save();
         self.tray_fallback_active = false;
         self.tray.remove();
-        let _ = self.pill.set_anchor(anchor, anchor_changed);
+        let _ = self.pill.set_anchor(anchor);
         let status = self.pill.set_enabled(true);
         self.reconcile_pill_status(status);
     }
@@ -176,13 +169,6 @@ impl AppController {
         let _ = self.pill.set_enabled(false);
         let dpi = unsafe { GetDpiForSystem().max(96) };
         self.tray.add_or_update(&self.snapshots, dpi, self.lang());
-    }
-
-    fn reset_capsule_position(&mut self) {
-        self.config.pill_offset_x = 0;
-        let _ = self.config.save();
-        let status = self.pill.reset_offset();
-        self.reconcile_pill_status(status);
     }
 
     fn reattach_taskbar_hook(&mut self) {
@@ -487,7 +473,6 @@ impl AppController {
             CMD_MODE_CAPSULE_TRAY => self.set_capsule_mode(CapsuleAnchor::TrayLeft),
             CMD_MODE_CAPSULE_LEFT => self.set_capsule_mode(CapsuleAnchor::TaskbarLeft),
             CMD_MODE_TRAY => self.set_tray_mode(),
-            CMD_RESET_PILL_POS => self.reset_capsule_position(),
             CMD_TOGGLE_BLUETOOTH => {
                 self.config.monitor_bluetooth = !self.config.monitor_bluetooth;
                 let _ = self.config.save();
@@ -679,7 +664,6 @@ pub fn run_tray_app(debug: bool) -> Result<(), String> {
         hwnd,
         config.display_mode == DisplayMode::Capsule,
         config.capsule_anchor,
-        config.pill_offset_x,
     )?;
     let mut tray = TrayIcon::new(hwnd, WM_APP_TRAY);
     if config.display_mode == DisplayMode::TrayIcon {
@@ -866,11 +850,6 @@ unsafe extern "system" fn controller_wndproc(
         }
         WM_APP_PILL_RCLICK => {
             ctrl.show_context_menu();
-            0
-        }
-        WM_APP_PILL_OFFSET_CHANGED => {
-            ctrl.config.pill_offset_x = ctrl.pill.offset_x();
-            let _ = ctrl.config.save();
             0
         }
         WM_APP_FOREGROUND_CHANGED => {

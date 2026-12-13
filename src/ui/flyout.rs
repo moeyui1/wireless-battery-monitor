@@ -314,7 +314,7 @@ fn compute_logical_height(device_count: usize, has_update: bool) -> f32 {
     let list_h = if device_count == 0 {
         88.0
     } else {
-        let visible = device_count.min(6);
+        let visible = device_count.min(8);
         visible as f32 * CARD_H + (visible.saturating_sub(1)) as f32 * CARD_GAP
     };
     let update_h = if has_update {
@@ -653,7 +653,7 @@ fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f3
         cursor_y += empty_h + CARD_GAP * s;
     } else {
         let now = now_epoch_secs();
-        for snap in state.view.snapshots.iter().take(6) {
+        for snap in state.view.snapshots.iter().take(8) {
             draw_device_card(
                 canvas,
                 snap,
