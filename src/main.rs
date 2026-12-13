@@ -4,14 +4,18 @@ mod autostart;
 mod bluetooth;
 mod config;
 mod hid;
+mod i18n;
 mod model;
 mod monitor;
 mod protocols;
 mod registry;
 #[cfg(windows)]
 mod ui;
+mod updater;
 
+use crate::config::AppConfig;
 use crate::hid::win32::enumerate_hid;
+use crate::i18n::Lang;
 use crate::monitor::MonitorEngine;
 use crate::registry::DeviceRegistry;
 use std::collections::BTreeMap;
@@ -31,6 +35,8 @@ fn attach_parent_console_if_needed() {
 }
 
 fn main() {
+    updater::cleanup_old_binary_if_present();
+
     let args: Vec<String> = std::env::args().skip(1).collect();
     let debug = args.iter().any(|arg| arg == "--debug");
     let json = args.iter().any(|arg| arg == "--json");
@@ -38,7 +44,14 @@ fn main() {
     let cli_mode = args.iter().any(|arg| {
         matches!(
             arg.as_str(),
-            "--help" | "-h" | "--version" | "-V" | "--scan" | "--once" | "--validate"
+            "--help"
+                | "-h"
+                | "--version"
+                | "-V"
+                | "--scan"
+                | "--once"
+                | "--validate"
+                | "--check-update"
         )
     });
 
@@ -67,6 +80,11 @@ fn main() {
         return;
     }
 
+    if args.iter().any(|arg| arg == "--check-update") {
+        run_check_update();
+        return;
+    }
+
     if args.iter().any(|arg| arg == "--once") {
         run_once(json, debug, include_bt);
         return;
@@ -92,7 +110,27 @@ fn print_help() {
     println!("  wireless-battery-monitor --no-bluetooth Skip Windows Bluetooth devices in --once");
     println!("  wireless-battery-monitor --scan         Enumerate all HID interfaces (read-only)");
     println!("  wireless-battery-monitor --validate     Validate built-in & local device catalogs");
+    println!("  wireless-battery-monitor --check-update Check GitHub Releases for a newer version");
     println!("  wireless-battery-monitor --debug        Print raw TX/RX frames to stderr");
+}
+
+fn run_check_update() {
+    let current = env!("CARGO_PKG_VERSION");
+    match updater::check_latest_release() {
+        Ok(Some(info)) => {
+            println!(
+                "Update available: {} (current: v{}) -> {}",
+                info.tag_name, current, info.html_url
+            );
+        }
+        Ok(None) => {
+            println!("Up to date (v{current}).");
+        }
+        Err(err) => {
+            eprintln!("Update check failed: {err}");
+            std::process::exit(1);
+        }
+    }
 }
 
 fn run_validate() {
@@ -173,6 +211,7 @@ fn run_once(as_json: bool, debug: bool, include_bluetooth: bool) {
     }
 
     for snap in &snapshots {
+        let lang = Lang::resolve(AppConfig::load().language);
         let pct = snap
             .reading
             .percent
@@ -185,11 +224,11 @@ fn run_once(as_json: bool, debug: bool, include_bluetooth: bool) {
         };
         println!(
             "[{}] {} ({}) : {} · {}",
-            snap.kind.label_zh(),
+            lang.device_kind_label(snap.kind),
             snap.name,
             id_tag,
             pct,
-            snap.status_text_zh()
+            lang.device_status_text(snap)
         );
     }
 }

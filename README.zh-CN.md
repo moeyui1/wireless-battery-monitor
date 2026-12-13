@@ -20,11 +20,13 @@
 ## 核心特性
 
 - **单托盘图标 + Win11 原生毛玻璃弹出层**：一个托盘位即可用多柱电量条呈现多台设备健康度；悬停直接看全设备摘要，左键弹出原生 DWM Acrylic（`DWMSBT_TRANSIENTWINDOW`）圆角卡片，实时跟随你的 Windows 系统壳深浅色（`SystemUsesLightTheme`）与系统主题色阶（`Explorer\Accent\AccentPalette`）。
+- **原生中英文双语界面**：默认自动跟随 Windows 系统显示语言，也可在托盘右键菜单实时切换 `跟随系统 / English / 简体中文`，无需重启。
 - **2.4G + 蓝牙统一监控**：2.4G 接收器通过底层 Win32 HID 协议读取，蓝牙鼠标/键盘/耳机/手柄直接读取 Windows 设置同源 PnP 电量属性（零额外蓝牙发包，自动过滤未连接的残留缓存设备，可在托盘菜单一键开关）。
-- **极致轻量，零外部依赖**：纯 Rust + Win32 / DWM / GDI+，单文件仅约 **690 KB**，不依赖 `.NET` / `WebView2` / `Electron` / `Python`。关闭弹窗后后台工作集仅约 **0.1~0.2 MB**（提交内存约 2~3 MB），静默 CPU **0.00%**，后台轮询线程自动启用 Win11 能效核调度（EcoQoS）。
+- **极致轻量，零外部依赖**：纯 Rust + Win32 / DWM / GDI+ / WinHTTP，单文件不足 1 MB，不依赖 `.NET` / `WebView2` / `Electron` / `Python`。关闭弹窗后后台工作集仅约 **0.1~0.2 MB**（提交内存约 2~3 MB），静默 CPU **0.00%**，后台轮询线程自动启用 Win11 能效核调度（EcoQoS）。
 - **低干扰、游戏友好**：默认每 **5 分钟**轮询一次，缓存已匹配 HID 路径免全量枚举；检测到全屏游戏/视频/演示或锁屏时（`SHQueryUserNotificationState`）自动暂停定时查询，切回桌面点开托盘即自动补查。
+- **安全可控的检查更新**：仅在你点开主面板时通过系统自带 WinHTTP 静默检查一次 GitHub Releases（可在右键菜单关闭），绝不静默覆盖；发现新版本后需经你手动确认，自动校验 `SHA256SUMS.txt` 并无黑窗原子替换重启。
 - **极易扩展与贡献新设备**：`build.rs` 构建期自动打包 `devices/*.toml`，同时支持程序同目录 `devices.local.toml` **免编译热加载**、`--validate` 校验与右键菜单「重新加载设备配置」。
-- **离线与安全**：完全不联网、无遥测、默认不写日志；只发送只读电量查询命令，绝不触碰灯效、DPI、键位或固件。
+- **隐私与安全**：无任何遥测、默认不写日志、托盘静默时不产生网络请求（打开面板时检查更新可关闭）；只发送只读电量查询命令，绝不触碰灯效、DPI、键位或固件。
 
 ## 已支持设备
 
@@ -39,7 +41,7 @@
 
 1. 从 [Releases](https://github.com/moeyui1/wireless-battery-monitor/releases) 下载 `wireless-battery-monitor.exe`（或按下方从源码构建）。
 2. 双击运行即可驻留托盘（无控制台黑窗）。
-3. **左键**托盘图标打开/收起毛玻璃弹出层，**悬停**查看摘要，**右键**可调整刷新间隔（1 / 2 / 5 / 10 分钟）、重新加载设备配置、监控蓝牙设备开关、全屏暂停轮询、低电量提醒（20% / 10%）与开机自启。
+3. **左键**托盘图标打开/收起毛玻璃弹出层，**悬停**查看摘要，**右键**可调整刷新间隔（1 / 2 / 5 / 10 分钟）、语言（跟随系统 / English / 简体中文）、重新加载设备配置、检查更新、监控蓝牙设备开关、全屏暂停轮询、打开面板时检查更新、低电量提醒（20% / 10%）与开机自启。
 
 ### 命令行与诊断模式
 
@@ -55,6 +57,9 @@
 
 # 校验内置及本地 devices.local.toml 配置语法与参数
 .\wireless-battery-monitor.exe --validate | Out-Host
+
+# 检查 GitHub Releases 是否有新版本
+.\wireless-battery-monitor.exe --check-update | Out-Host
 
 # 输出原始收发帧用于协议调试
 .\wireless-battery-monitor.exe --once --debug | Out-Host

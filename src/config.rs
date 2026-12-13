@@ -1,3 +1,4 @@
+use crate::i18n::LanguagePref;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -11,6 +12,10 @@ pub struct AppConfig {
     pub pause_on_fullscreen: bool,
     #[serde(default = "default_true")]
     pub monitor_bluetooth: bool,
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
+    #[serde(default)]
+    pub language: LanguagePref,
     #[serde(default = "default_low_threshold")]
     pub low_battery_threshold: u8,
     #[serde(default = "default_critical_threshold")]
@@ -40,6 +45,8 @@ impl Default for AppConfig {
             low_battery_notify: true,
             pause_on_fullscreen: true,
             monitor_bluetooth: true,
+            auto_check_updates: true,
+            language: LanguagePref::Auto,
             low_battery_threshold: default_low_threshold(),
             critical_battery_threshold: default_critical_threshold(),
         }

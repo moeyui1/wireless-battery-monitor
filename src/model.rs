@@ -11,18 +11,6 @@ pub enum DeviceKind {
     Other,
 }
 
-impl DeviceKind {
-    pub fn label_zh(self) -> &'static str {
-        match self {
-            Self::Mouse => "鼠标",
-            Self::Keyboard => "键盘",
-            Self::Headset => "耳机",
-            Self::Gamepad => "手柄",
-            Self::Other => "外设",
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ChargeState {
@@ -30,17 +18,6 @@ pub enum ChargeState {
     Charging,
     Full,
     Unknown,
-}
-
-impl ChargeState {
-    pub fn label_zh(self) -> &'static str {
-        match self {
-            Self::Discharging => "使用中",
-            Self::Charging => "充电中",
-            Self::Full => "已充满",
-            Self::Unknown => "在线",
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,18 +87,6 @@ impl DeviceSnapshot {
 
     pub fn is_live(&self) -> bool {
         matches!(self.reading.status, ReadStatus::Online) && self.reading.percent.is_some()
-    }
-
-    pub fn status_text_zh(&self) -> String {
-        match &self.reading.status {
-            ReadStatus::Online => self.reading.charge.label_zh().to_string(),
-            ReadStatus::Sleeping => match self.last_good_percent {
-                Some(pct) => format!("休眠中 · 上次 {pct}%"),
-                None => "休眠或关机".to_string(),
-            },
-            ReadStatus::Disconnected => "未连接".to_string(),
-            ReadStatus::Error(err) => format!("读取失败: {err}"),
-        }
     }
 }
 

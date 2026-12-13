@@ -1,6 +1,7 @@
 use super::gdiplus::{render_rgba_icon, BoxRect, Canvas};
 use super::theme::{is_taskbar_light_theme, Palette};
 use crate::config::AppConfig;
+use crate::i18n::{Lang, LanguagePref};
 use crate::model::{ChargeState, DeviceSnapshot, ReadStatus};
 use std::ffi::OsStr;
 use std::mem::{size_of, zeroed};
@@ -24,14 +25,19 @@ pub const TRAY_ICON_ID: u32 = 1;
 pub const CMD_OPEN_FLYOUT: u32 = 1001;
 pub const CMD_REFRESH_NOW: u32 = 1002;
 pub const CMD_RELOAD_CONFIG: u32 = 1003;
+pub const CMD_CHECK_OR_APPLY_UPDATE: u32 = 1004;
 pub const CMD_INTERVAL_60: u32 = 1011;
 pub const CMD_INTERVAL_120: u32 = 1012;
 pub const CMD_INTERVAL_300: u32 = 1013;
 pub const CMD_INTERVAL_600: u32 = 1014;
+pub const CMD_LANG_AUTO: u32 = 1015;
+pub const CMD_LANG_EN: u32 = 1016;
+pub const CMD_LANG_ZH: u32 = 1017;
 pub const CMD_TOGGLE_NOTIFY: u32 = 1020;
 pub const CMD_TOGGLE_AUTOSTART: u32 = 1021;
 pub const CMD_TOGGLE_PAUSE_FULLSCREEN: u32 = 1022;
 pub const CMD_TOGGLE_BLUETOOTH: u32 = 1023;
+pub const CMD_TOGGLE_AUTO_UPDATE: u32 = 1024;
 pub const CMD_EXIT: u32 = 1099;
 
 #[derive(PartialEq, Eq)]
@@ -47,11 +53,12 @@ struct TrayDeviceKey {
 struct TrayRenderKey {
     dpi: u32,
     light_taskbar: bool,
+    lang: Lang,
     items: Vec<TrayDeviceKey>,
 }
 
 impl TrayRenderKey {
-    fn build(snapshots: &[DeviceSnapshot], dpi: u32, light_taskbar: bool) -> Self {
+    fn build(snapshots: &[DeviceSnapshot], dpi: u32, light_taskbar: bool, lang: Lang) -> Self {
         let items = snapshots
             .iter()
             .take(4)
@@ -66,6 +73,7 @@ impl TrayRenderKey {
         Self {
             dpi,
             light_taskbar,
+            lang,
             items,
         }
     }
@@ -90,9 +98,9 @@ impl TrayIcon {
         }
     }
 
-    pub fn add_or_update(&mut self, snapshots: &[DeviceSnapshot], dpi: u32) {
+    pub fn add_or_update(&mut self, snapshots: &[DeviceSnapshot], dpi: u32, lang: Lang) {
         let light_taskbar = is_taskbar_light_theme();
-        let key = TrayRenderKey::build(snapshots, dpi, light_taskbar);
+        let key = TrayRenderKey::build(snapshots, dpi, light_taskbar, lang);
         if self.added && self.last_key.as_ref() == Some(&key) {
             return;
         }
@@ -105,7 +113,7 @@ impl TrayIcon {
             }
         };
         let new_icon = render_tray_hicon(snapshots, icon_size, light_taskbar);
-        let tip = build_tooltip(snapshots);
+        let tip = build_tooltip(snapshots, lang);
 
         unsafe {
             let mut nid: NOTIFYICONDATAW = zeroed();
@@ -134,10 +142,10 @@ impl TrayIcon {
         }
     }
 
-    pub fn recreate(&mut self, snapshots: &[DeviceSnapshot], dpi: u32) {
+    pub fn recreate(&mut self, snapshots: &[DeviceSnapshot], dpi: u32, lang: Lang) {
         self.added = false;
         self.last_key = None;
-        self.add_or_update(snapshots, dpi);
+        self.add_or_update(snapshots, dpi, lang);
     }
 
     pub fn show_notification(&self, title: &str, body: &str, critical: bool) {
@@ -172,69 +180,112 @@ impl TrayIcon {
         }
     }
 
-    pub fn show_context_menu(&self, config: &AppConfig, autostart_on: bool) -> u32 {
+    pub fn show_context_menu(
+        &self,
+        config: &AppConfig,
+        autostart_on: bool,
+        lang: Lang,
+        available_update_tag: Option<&str>,
+    ) -> u32 {
         unsafe {
             let menu = CreatePopupMenu();
             if menu.is_null() {
                 return 0;
             }
             let interval_menu = CreatePopupMenu();
-            append_item(menu, CMD_OPEN_FLYOUT, "打开电量面板", false);
-            append_item(menu, CMD_REFRESH_NOW, "立即刷新", false);
-            append_item(menu, CMD_RELOAD_CONFIG, "重新加载设备配置", false);
+            let lang_menu = CreatePopupMenu();
+            append_item(menu, CMD_OPEN_FLYOUT, lang.menu_open_panel(), false);
+            append_item(menu, CMD_REFRESH_NOW, lang.menu_refresh(), false);
+            append_item(menu, CMD_RELOAD_CONFIG, lang.menu_reload_config(), false);
+            let update_label = lang.menu_check_updates(available_update_tag);
+            append_item(menu, CMD_CHECK_OR_APPLY_UPDATE, &update_label, false);
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
 
             if !interval_menu.is_null() {
                 append_item(
                     interval_menu,
                     CMD_INTERVAL_60,
-                    "1 分钟",
+                    &lang.menu_interval_mins(1),
                     config.poll_interval_secs == 60,
                 );
                 append_item(
                     interval_menu,
                     CMD_INTERVAL_120,
-                    "2 分钟",
+                    &lang.menu_interval_mins(2),
                     config.poll_interval_secs == 120,
                 );
                 append_item(
                     interval_menu,
                     CMD_INTERVAL_300,
-                    "5 分钟",
+                    &lang.menu_interval_mins(5),
                     config.poll_interval_secs == 300,
                 );
                 append_item(
                     interval_menu,
                     CMD_INTERVAL_600,
-                    "10 分钟",
+                    &lang.menu_interval_mins(10),
                     config.poll_interval_secs == 600,
                 );
-                let sub_label = to_wide("刷新间隔");
+                let sub_label = to_wide(lang.menu_interval());
                 AppendMenuW(menu, MF_POPUP, interval_menu as usize, sub_label.as_ptr());
+            }
+
+            if !lang_menu.is_null() {
+                append_item(
+                    lang_menu,
+                    CMD_LANG_AUTO,
+                    lang.menu_lang_auto(),
+                    config.language == LanguagePref::Auto,
+                );
+                append_item(
+                    lang_menu,
+                    CMD_LANG_EN,
+                    "English",
+                    config.language == LanguagePref::En,
+                );
+                append_item(
+                    lang_menu,
+                    CMD_LANG_ZH,
+                    "简体中文",
+                    config.language == LanguagePref::Zh,
+                );
+                let lang_label = to_wide(lang.menu_language());
+                AppendMenuW(menu, MF_POPUP, lang_menu as usize, lang_label.as_ptr());
             }
 
             append_item(
                 menu,
                 CMD_TOGGLE_BLUETOOTH,
-                "监控蓝牙设备",
+                lang.menu_bluetooth(),
                 config.monitor_bluetooth,
             );
             append_item(
                 menu,
                 CMD_TOGGLE_PAUSE_FULLSCREEN,
-                "全屏时暂停轮询",
+                lang.menu_pause_fullscreen(),
                 config.pause_on_fullscreen,
             );
-            let notify_label = format!("低电量提醒 ({}%)", config.low_battery_threshold);
+            append_item(
+                menu,
+                CMD_TOGGLE_AUTO_UPDATE,
+                lang.menu_auto_check_updates(),
+                config.auto_check_updates,
+            );
+            let notify_label = lang.menu_low_notify(config.low_battery_threshold);
             append_item(
                 menu,
                 CMD_TOGGLE_NOTIFY,
                 &notify_label,
                 config.low_battery_notify,
             );
-            append_item(menu, CMD_TOGGLE_AUTOSTART, "开机自启动", autostart_on);
+            append_item(
+                menu,
+                CMD_TOGGLE_AUTOSTART,
+                lang.menu_autostart(),
+                autostart_on,
+            );
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
-            append_item(menu, CMD_EXIT, "退出", false);
+            append_item(menu, CMD_EXIT, lang.menu_exit(), false);
 
             let mut pt: POINT = zeroed();
             GetCursorPos(&mut pt);
@@ -431,29 +482,18 @@ fn draw_single_battery_glyph(
     canvas.stroke_rounded_rect(BoxRect::new(bx, by, bw, bh), radius, stroke, border_col);
 }
 
-fn build_tooltip(snapshots: &[DeviceSnapshot]) -> String {
+fn build_tooltip(snapshots: &[DeviceSnapshot], lang: Lang) -> String {
     if snapshots.is_empty() {
-        return "Wireless Battery Monitor\n未检测到已连接外设".to_string();
+        return lang.tooltip_empty().to_string();
     }
     let mut lines = Vec::with_capacity(snapshots.len() + 1);
-    lines.push("外设电量监控".to_string());
+    lines.push(lang.tooltip_header().to_string());
     for snap in snapshots.iter().take(4) {
-        let value = match (&snap.reading.status, snap.reading.percent) {
-            (ReadStatus::Online, Some(pct)) => match snap.reading.charge {
-                ChargeState::Charging => format!("{pct}% 充电中"),
-                ChargeState::Full => format!("{pct}% 已充满"),
-                _ => format!("{pct}%"),
-            },
-            (ReadStatus::Sleeping, _) => match snap.last_good_percent {
-                Some(pct) => format!("休眠({pct}%)"),
-                None => "休眠".to_string(),
-            },
-            _ => "离线".to_string(),
-        };
+        let value = lang.tooltip_device_value(snap);
         let short_name = shorten_name(&snap.name, 18);
         lines.push(format!(
             "{} {}: {}",
-            snap.kind.label_zh(),
+            lang.device_kind_label(snap.kind),
             short_name,
             value
         ));

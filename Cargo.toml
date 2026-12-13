@@ -1,6 +1,6 @@
 [package]
 name = "wireless-battery-monitor"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Lightweight Windows 2.4G HID & Bluetooth peripheral battery monitor with a single tray icon and native Win11 Acrylic flyout"
 license = "MIT"
@@ -20,9 +20,11 @@ windows-sys = { version = "0.59", features = [
     "Win32_Devices_HumanInterfaceDevice",
     "Win32_Devices_Properties",
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_GdiPlus",
+    "Win32_Networking_WinHttp",
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Console",

@@ -14,17 +14,19 @@
 A lightweight, zero-runtime-dependency Windows 10/11 battery monitor for **2.4G wireless HID peripherals** and **Windows Bluetooth devices**. Instead of cluttering the taskbar with one icon per device, it uses a **single multi-bar tray icon** paired with a **native Windows 11 Acrylic flyout** that adapts to your system theme and accent color.
 
 <p align="center">
-  <img src="docs/assets/flyout-preview.png" alt="Wireless Battery Monitor Win11 Acrylic Flyout Preview" width="440">
+  <img src="docs/assets/flyout-preview-en.png" alt="Wireless Battery Monitor Win11 Acrylic Flyout Preview" width="440">
 </p>
 
 ## Features
 
 - **Single Tray Icon + Native Win11 Acrylic Flyout**: Shows all connected peripherals as compact vertical battery bars in one tray slot. Hover for a multiline summary; left-click for a frosted Win11 Acrylic (`DWMSBT_TRANSIENTWINDOW`) flyout synced live with your Windows shell theme (`SystemUsesLightTheme`) and accent palette (`Explorer\Accent\AccentPalette`).
+- **Bilingual UI (English / 简体中文)**: Automatically follows your Windows UI language and can be switched live anytime from the tray menu (`Auto / English / 简体中文`).
 - **2.4G HID + Windows Bluetooth Unified**: Reads vendor-specific 2.4G wireless dongles via direct Win32 HID alongside connected Bluetooth mice, keyboards, headsets, and gamepads via native Windows PnP properties — automatically filtering out disconnected/stale Bluetooth devices.
-- **Ultra-Lightweight, Zero Runtime Dependencies**: Pure Rust + Win32 / DWM / GDI+ (`~690 KB` standalone `.exe`, zero `.NET` / `WebView2` / `Electron` / `Python` dependencies). Idle background memory sits at `~0.1–0.2 MB` Task Manager Private Working Set (`~2–3 MB` committed) with `0.00%` idle CPU and EcoQoS E-core scheduling for background polls.
+- **Ultra-Lightweight, Zero Runtime Dependencies**: Pure Rust + Win32 / DWM / GDI+ / WinHTTP (standalone `.exe` under 1 MB, zero `.NET` / `WebView2` / `Electron` / `Python` dependencies). Idle background memory sits at `~0.1–0.2 MB` Task Manager Private Working Set (`~2–3 MB` committed) with `0.00%` idle CPU and EcoQoS E-core scheduling for background polls.
 - **Game-Friendly Low Interference**: Defaults to a 5-minute poll interval, caches matched HID paths between polls, pauses scheduled polling automatically in fullscreen games/videos (`SHQueryUserNotificationState`) and when locked, and refreshes immediately when you open the flyout afterward.
+- **Safe On-Demand Updates**: Checks GitHub Releases via native WinHTTP only when you open the flyout panel (can be toggled off in tray menu). Never auto-installs — prompts for manual confirmation, verifies `SHA256SUMS.txt`, and atomically swaps & restarts with rollback protection.
 - **Effortless Device Contributions**: Built-in `devices/*.toml` catalogs are auto-discovered at build time (`build.rs`), and users can test new devices live without recompiling using `devices.local.toml` + `--validate` + right-click reload.
-- **Offline & Privacy-First**: Zero network calls, zero telemetry, no log files by default, and strictly read-only battery queries (never touches lighting, DPI, keymaps, or firmware).
+- **Privacy-First**: Zero telemetry, no log files by default, no background network polling while idle (optional GitHub Releases check runs only on panel open and can be disabled), and strictly read-only battery queries.
 
 ## Supported Devices
 
@@ -39,7 +41,7 @@ Want to add your mouse, keyboard, or headset? Read **[docs/ADDING_DEVICES.md](do
 
 1. Download `wireless-battery-monitor.exe` from [Releases](https://github.com/moeyui1/wireless-battery-monitor/releases) (or build from source below).
 2. Double-click `wireless-battery-monitor.exe` — it runs directly in the system tray with no console window.
-3. **Left-click** the tray icon to open/close the flyout; **hover** to glance at all devices; **right-click** for Refresh, Reload Device Config, Poll Interval (`1 / 2 / 5 / 10 min`), Bluetooth Monitoring, Pause in Fullscreen, Low-Battery Alerts (`20%` / `10%`), and Launch at Startup.
+3. **Left-click** the tray icon to open/close the flyout; **hover** to glance at all devices; **right-click** for Refresh, Reload Device Config, Check for Updates, Poll Interval (`1 / 2 / 5 / 10 min`), Language (`Auto / English / 简体中文`), Bluetooth Monitoring, Pause in Fullscreen, Check Updates on Open, Low-Battery Alerts (`20%` / `10%`), and Launch at Startup.
 
 ### CLI & Diagnostic Mode
 
@@ -55,6 +57,9 @@ Want to add your mouse, keyboard, or headset? Read **[docs/ADDING_DEVICES.md](do
 
 # Validate built-in and local devices.local.toml catalogs
 .\wireless-battery-monitor.exe --validate | Out-Host
+
+# Check GitHub Releases for a newer version
+.\wireless-battery-monitor.exe --check-update | Out-Host
 
 # Trace raw TX/RX frames to stderr
 .\wireless-battery-monitor.exe --once --debug | Out-Host

@@ -1,5 +1,6 @@
 use super::gdiplus::{render_to_pargb_surface, BoxRect, Canvas, HAlign};
 use super::theme::Palette;
+use crate::i18n::Lang;
 use crate::model::{now_epoch_secs, ChargeState, DeviceSnapshot, ReadStatus};
 use std::ffi::{c_void, OsStr};
 use std::mem::{size_of, zeroed};
@@ -36,12 +37,14 @@ pub const WM_APP_FLYOUT_REFRESH: u32 = 0x8000 + 21;
 pub const WM_APP_FLYOUT_CYCLE_INTERVAL: u32 = 0x8000 + 22;
 pub const WM_APP_FLYOUT_TOGGLE_AUTOSTART: u32 = 0x8000 + 23;
 pub const WM_APP_FLYOUT_HIDDEN: u32 = 0x8000 + 24;
+pub const WM_APP_FLYOUT_APPLY_UPDATE: u32 = 0x8000 + 25;
 
 const LOGICAL_WIDTH: f32 = 348.0;
 const HEADER_H: f32 = 46.0;
 const FOOTER_H: f32 = 44.0;
 const CARD_H: f32 = 74.0;
 const CARD_GAP: f32 = 8.0;
+const UPDATE_BAR_H: f32 = 38.0;
 const PAD_X: f32 = 14.0;
 const PAD_TOP_LIST: f32 = 2.0;
 const PAD_BOT_LIST: f32 = 14.0;
@@ -52,6 +55,7 @@ enum HoverTarget {
     Refresh,
     Interval,
     Autostart,
+    Update,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -73,6 +77,9 @@ pub struct FlyoutViewModel {
     pub is_refreshing: bool,
     pub poll_interval_secs: u64,
     pub autostart_enabled: bool,
+    pub lang: Lang,
+    pub update_available_tag: Option<String>,
+    pub is_updating: bool,
 }
 
 struct FlyoutState {
@@ -84,6 +91,7 @@ struct FlyoutState {
     refresh_rect: HitRect,
     interval_rect: HitRect,
     autostart_rect: HitRect,
+    update_rect: HitRect,
     last_hidden_at: Option<Instant>,
 }
 
@@ -143,6 +151,7 @@ impl FlyoutWindow {
                 refresh_rect: HitRect::default(),
                 interval_rect: HitRect::default(),
                 autostart_rect: HitRect::default(),
+                update_rect: HitRect::default(),
                 last_hidden_at: None,
             });
             SetWindowLongPtrW(
@@ -167,9 +176,11 @@ impl FlyoutWindow {
 
     pub fn update(&mut self, view: FlyoutViewModel) {
         let prev_len = self.state.view.snapshots.len();
+        let prev_has_update = self.state.view.update_available_tag.is_some();
+        let next_has_update = view.update_available_tag.is_some();
         self.state.view = view;
         if self.is_visible() {
-            if prev_len != self.state.view.snapshots.len() {
+            if prev_len != self.state.view.snapshots.len() || prev_has_update != next_has_update {
                 self.resize_only();
             }
             unsafe {
@@ -230,7 +241,10 @@ impl FlyoutWindow {
             }
         };
         let scale = dpi / 96.0;
-        let logical_h = compute_logical_height(self.state.view.snapshots.len());
+        let logical_h = compute_logical_height(
+            self.state.view.snapshots.len(),
+            self.state.view.update_available_tag.is_some(),
+        );
         let w_px = (LOGICAL_WIDTH * scale).round() as i32;
         let h_px = (logical_h * scale).round() as i32;
         let margin = (12.0 * scale).round() as i32;
@@ -294,14 +308,19 @@ impl Drop for FlyoutWindow {
     }
 }
 
-fn compute_logical_height(device_count: usize) -> f32 {
+fn compute_logical_height(device_count: usize, has_update: bool) -> f32 {
     let list_h = if device_count == 0 {
         88.0
     } else {
         let visible = device_count.min(6);
         visible as f32 * CARD_H + (visible.saturating_sub(1)) as f32 * CARD_GAP
     };
-    HEADER_H + PAD_TOP_LIST + list_h + PAD_BOT_LIST + FOOTER_H
+    let update_h = if has_update {
+        CARD_GAP + UPDATE_BAR_H
+    } else {
+        0.0
+    };
+    HEADER_H + PAD_TOP_LIST + list_h + update_h + PAD_BOT_LIST + FOOTER_H
 }
 
 unsafe fn apply_dwm_style(hwnd: HWND, palette: &Palette) {
@@ -428,6 +447,9 @@ unsafe extern "system" fn flyout_wndproc(
                 HoverTarget::Autostart => {
                     PostMessageW(state.owner_hwnd, WM_APP_FLYOUT_TOGGLE_AUTOSTART, 0, 0);
                 }
+                HoverTarget::Update => {
+                    PostMessageW(state.owner_hwnd, WM_APP_FLYOUT_APPLY_UPDATE, 0, 0);
+                }
                 HoverTarget::None => {}
             }
             0
@@ -493,6 +515,11 @@ fn hit_test(state: &FlyoutState, px: f32, py: f32) -> HoverTarget {
         HoverTarget::Interval
     } else if state.autostart_rect.contains(px, py) {
         HoverTarget::Autostart
+    } else if !state.view.is_updating
+        && state.view.update_available_tag.is_some()
+        && state.update_rect.contains(px, py)
+    {
+        HoverTarget::Update
     } else {
         HoverTarget::None
     }
@@ -500,6 +527,7 @@ fn hit_test(state: &FlyoutState, px: f32, py: f32) -> HoverTarget {
 
 fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f32, s: f32) {
     let p = state.palette;
+    let lang = state.view.lang;
     if p.transparency {
         canvas.clear(p.acrylic_tint);
     } else {
@@ -511,9 +539,13 @@ fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f3
     let footer_h = FOOTER_H * s;
 
     // Header: Title + Online count + Refresh button
+    let title_w = match lang {
+        Lang::Zh => 76.0 * s,
+        Lang::En => 130.0 * s,
+    };
     canvas.draw_text(
-        "外设电量",
-        BoxRect::new(pad_x, 12.0 * s, 110.0 * s, 24.0 * s),
+        lang.flyout_title(),
+        BoxRect::new(pad_x, 12.0 * s, title_w, 24.0 * s),
         14.5 * s,
         true,
         HAlign::Left,
@@ -522,15 +554,15 @@ fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f3
 
     let online_count = state.view.snapshots.iter().filter(|d| d.is_live()).count();
     let badge_text = if state.view.is_refreshing {
-        "刷新中…".to_string()
+        lang.refreshing().to_string()
     } else if state.view.snapshots.is_empty() {
-        "无设备".to_string()
+        lang.no_devices_badge().to_string()
     } else {
-        format!("{online_count}/{} 在线", state.view.snapshots.len())
+        lang.online_badge(online_count, state.view.snapshots.len())
     };
     canvas.draw_text(
         &badge_text,
-        BoxRect::new(pad_x + 76.0 * s, 13.0 * s, 110.0 * s, 22.0 * s),
+        BoxRect::new(pad_x + title_w + 4.0 * s, 13.0 * s, 116.0 * s, 22.0 * s),
         11.5 * s,
         false,
         HAlign::Left,
@@ -581,7 +613,7 @@ fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f3
             p.card_border,
         );
         canvas.draw_text(
-            "未检测到已适配的无线外设",
+            lang.empty_title(),
             BoxRect::new(
                 pad_x + 14.0 * s,
                 cursor_y + 18.0 * s,
@@ -594,7 +626,7 @@ fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f3
             p.text_primary,
         );
         canvas.draw_text(
-            "可运行 --scan 查看本机 HID 并在 devices.local.toml 中添加",
+            lang.empty_hint(),
             BoxRect::new(
                 pad_x + 14.0 * s,
                 cursor_y + 44.0 * s,
@@ -606,22 +638,78 @@ fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f3
             HAlign::Center,
             p.text_muted,
         );
+        cursor_y += empty_h + CARD_GAP * s;
     } else {
         let now = now_epoch_secs();
         for snap in state.view.snapshots.iter().take(6) {
             draw_device_card(
                 canvas,
                 snap,
-                pad_x,
-                cursor_y,
-                card_w,
-                CARD_H * s,
+                BoxRect::new(pad_x, cursor_y, card_w, CARD_H * s),
                 s,
                 &p,
+                lang,
                 now,
             );
             cursor_y += (CARD_H + CARD_GAP) * s;
         }
+    }
+
+    if let Some(tag) = state.view.update_available_tag.clone() {
+        let bar_h = UPDATE_BAR_H * s;
+        canvas.fill_rounded_rect(pad_x, cursor_y, card_w, bar_h, 8.0 * s, p.card_bg);
+        canvas.stroke_rounded_rect(
+            BoxRect::new(pad_x, cursor_y, card_w, bar_h),
+            8.0 * s,
+            1.0 * s,
+            p.card_border,
+        );
+        if state.view.is_updating {
+            state.update_rect = HitRect::default();
+            canvas.draw_text(
+                &lang.flyout_updating_banner(&tag),
+                BoxRect::new(pad_x + 12.0 * s, cursor_y, card_w - 24.0 * s, bar_h),
+                11.5 * s,
+                false,
+                HAlign::Left,
+                p.accent_charging,
+            );
+        } else {
+            let btn_w = 58.0 * s;
+            let btn_h = 24.0 * s;
+            let btn_x = pad_x + card_w - btn_w - 8.0 * s;
+            let btn_y = cursor_y + (bar_h - btn_h) * 0.5;
+            state.update_rect = HitRect {
+                x: btn_x,
+                y: btn_y,
+                w: btn_w,
+                h: btn_h,
+            };
+            canvas.draw_text(
+                &lang.flyout_update_banner(&tag),
+                BoxRect::new(pad_x + 12.0 * s, cursor_y, card_w - btn_w - 28.0 * s, bar_h),
+                11.8 * s,
+                true,
+                HAlign::Left,
+                p.text_primary,
+            );
+            let btn_bg = if state.hover == HoverTarget::Update {
+                p.accent_charging
+            } else {
+                p.toggle_on_bg
+            };
+            canvas.fill_rounded_rect(btn_x, btn_y, btn_w, btn_h, 5.0 * s, btn_bg);
+            canvas.draw_text(
+                lang.flyout_update_button(),
+                BoxRect::new(btn_x, btn_y, btn_w, btn_h),
+                11.2 * s,
+                true,
+                HAlign::Center,
+                p.toggle_on_knob,
+            );
+        }
+    } else {
+        state.update_rect = HitRect::default();
     }
 
     // Footer bar
@@ -629,7 +717,7 @@ fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f3
     canvas.fill_rect(0.0, footer_y, width, footer_h, p.footer_bg);
     canvas.draw_line(0.0, footer_y, width, footer_y, 1.0 * s, p.divider);
 
-    let interval_label = format_interval_zh(state.view.poll_interval_secs);
+    let interval_label = lang.format_interval(state.view.poll_interval_secs);
     let interval_w = 112.0 * s;
     let btn_h = 28.0 * s;
     let btn_y = footer_y + (footer_h - btn_h) * 0.5;
@@ -658,7 +746,10 @@ fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f3
         p.text_secondary,
     );
 
-    let auto_w = 104.0 * s;
+    let (auto_w, auto_text_w) = match lang {
+        Lang::Zh => (104.0 * s, 56.0 * s),
+        Lang::En => (128.0 * s, 80.0 * s),
+    };
     let auto_x = width - pad_x - auto_w + 4.0 * s;
     state.autostart_rect = HitRect {
         x: auto_x,
@@ -670,8 +761,8 @@ fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f3
         canvas.fill_rounded_rect(auto_x, btn_y, auto_w, btn_h, 5.0 * s, p.hover_bg);
     }
     canvas.draw_text(
-        "开机自启",
-        BoxRect::new(auto_x + 6.0 * s, btn_y, 56.0 * s, btn_h),
+        lang.start_at_login(),
+        BoxRect::new(auto_x + 6.0 * s, btn_y, auto_text_w, btn_h),
         11.5 * s,
         false,
         HAlign::Left,
@@ -707,18 +798,16 @@ fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f3
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn draw_device_card(
     canvas: &Canvas,
     snap: &DeviceSnapshot,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
+    rect: BoxRect,
     s: f32,
     p: &Palette,
+    lang: Lang,
     now: u64,
 ) {
+    let (x, y, w, h) = (rect.x, rect.y, rect.w, rect.h);
     canvas.fill_rounded_rect(x, y, w, h, 8.0 * s, p.card_bg);
     canvas.stroke_rounded_rect(BoxRect::new(x, y, w, h), 8.0 * s, 1.0 * s, p.card_border);
 
@@ -808,14 +897,14 @@ fn draw_device_card(
     let status_y = y + 48.0 * s;
     let time_w = 64.0 * s;
     canvas.draw_text(
-        &snap.status_text_zh(),
+        &lang.device_status_text(snap),
         BoxRect::new(content_x, status_y, content_w - time_w, 18.0 * s),
         11.0 * s,
         false,
         HAlign::Left,
         p.text_secondary,
     );
-    let ago = format_relative_time(now, snap.updated_at);
+    let ago = lang.format_relative_time(now, snap.updated_at);
     canvas.draw_text(
         &ago,
         BoxRect::new(content_x + content_w - time_w, status_y, time_w, 18.0 * s),
@@ -824,32 +913,6 @@ fn draw_device_card(
         HAlign::Right,
         p.text_muted,
     );
-}
-
-fn format_interval_zh(secs: u64) -> String {
-    if secs < 60 {
-        format!("每 {secs} 秒刷新")
-    } else if secs.is_multiple_of(60) {
-        format!("每 {} 分钟刷新", secs / 60)
-    } else {
-        format!("每 {secs} 秒刷新")
-    }
-}
-
-fn format_relative_time(now: u64, ts: u64) -> String {
-    if ts == 0 || now <= ts {
-        return "刚刚".to_string();
-    }
-    let diff = now - ts;
-    if diff < 15 {
-        "刚刚".to_string()
-    } else if diff < 60 {
-        format!("{diff} 秒前")
-    } else if diff < 3600 {
-        format!("{} 分钟前", diff / 60)
-    } else {
-        format!("{} 小时前", diff / 3600)
-    }
 }
 
 fn to_wide(text: &str) -> Vec<u16> {

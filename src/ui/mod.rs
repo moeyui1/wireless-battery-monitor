@@ -5,12 +5,14 @@ mod tray;
 
 use crate::autostart;
 use crate::config::AppConfig;
+use crate::i18n::{Lang, LanguagePref};
 use crate::model::DeviceSnapshot;
 use crate::monitor::{AlertEvent, MonitorEngine};
 use crate::registry::DeviceRegistry;
+use crate::updater::{self, ApplyOutcome, ReleaseInfo};
 use flyout::{
-    FlyoutViewModel, FlyoutWindow, WM_APP_FLYOUT_CYCLE_INTERVAL, WM_APP_FLYOUT_HIDDEN,
-    WM_APP_FLYOUT_REFRESH, WM_APP_FLYOUT_TOGGLE_AUTOSTART,
+    FlyoutViewModel, FlyoutWindow, WM_APP_FLYOUT_APPLY_UPDATE, WM_APP_FLYOUT_CYCLE_INTERVAL,
+    WM_APP_FLYOUT_HIDDEN, WM_APP_FLYOUT_REFRESH, WM_APP_FLYOUT_TOGGLE_AUTOSTART,
 };
 use gdiplus::GdiPlusSession;
 use std::ffi::OsStr;
@@ -19,9 +21,11 @@ use std::os::windows::ffi::OsStrExt;
 use std::ptr::{null, null_mut};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
+use std::time::Instant;
 use tray::{
-    TrayIcon, CMD_EXIT, CMD_INTERVAL_120, CMD_INTERVAL_300, CMD_INTERVAL_60, CMD_INTERVAL_600,
-    CMD_OPEN_FLYOUT, CMD_REFRESH_NOW, CMD_RELOAD_CONFIG, CMD_TOGGLE_AUTOSTART,
+    TrayIcon, CMD_CHECK_OR_APPLY_UPDATE, CMD_EXIT, CMD_INTERVAL_120, CMD_INTERVAL_300,
+    CMD_INTERVAL_60, CMD_INTERVAL_600, CMD_LANG_AUTO, CMD_LANG_EN, CMD_LANG_ZH, CMD_OPEN_FLYOUT,
+    CMD_REFRESH_NOW, CMD_RELOAD_CONFIG, CMD_TOGGLE_AUTOSTART, CMD_TOGGLE_AUTO_UPDATE,
     CMD_TOGGLE_BLUETOOTH, CMD_TOGGLE_NOTIFY, CMD_TOGGLE_PAUSE_FULLSCREEN,
 };
 use windows_sys::Win32::Foundation::{
@@ -42,14 +46,17 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-    GetWindowLongPtrW, KillTimer, PostMessageW, PostQuitMessage, RegisterClassExW,
+    GetWindowLongPtrW, KillTimer, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW,
     RegisterWindowMessageW, SetTimer, SetWindowLongPtrW, TranslateMessage, GWLP_USERDATA,
-    HWND_BROADCAST, MSG, WM_CONTEXTMENU, WM_DESTROY, WM_DEVICECHANGE, WM_LBUTTONUP, WM_RBUTTONUP,
-    WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_OVERLAPPED,
+    HWND_BROADCAST, IDYES, MB_ICONINFORMATION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MSG,
+    WM_CONTEXTMENU, WM_DESTROY, WM_DEVICECHANGE, WM_LBUTTONUP, WM_RBUTTONUP, WM_SETTINGCHANGE,
+    WM_TIMER, WNDCLASSEXW, WS_OVERLAPPED,
 };
 
 const WM_APP_TRAY: u32 = 0x8000 + 1;
 const WM_APP_POLL_DONE: u32 = 0x8000 + 2;
+const WM_APP_UPDATE_CHECK_DONE: u32 = 0x8000 + 3;
+const WM_APP_UPDATE_APPLY_DONE: u32 = 0x8000 + 4;
 
 const TIMER_POLL_ID: usize = 1;
 const TIMER_DEVICE_DEBOUNCE_ID: usize = 2;
@@ -71,6 +78,8 @@ enum WorkerCmd {
 struct SharedPollResult {
     snapshots: Vec<DeviceSnapshot>,
     alerts: Vec<AlertEvent>,
+    update_check: Option<(bool, Result<Option<ReleaseInfo>, String>)>,
+    update_apply: Option<Result<ApplyOutcome, String>>,
 }
 
 struct AppController {
@@ -86,15 +95,29 @@ struct AppController {
     msg_activate: u32,
     initial_trim_done: bool,
     missed_poll_while_paused: bool,
+    available_update: Option<ReleaseInfo>,
+    update_check_in_flight: bool,
+    update_apply_in_flight: bool,
+    last_update_check: Option<Instant>,
 }
 
 impl AppController {
+    fn lang(&self) -> Lang {
+        Lang::resolve(self.config.language)
+    }
+
     fn build_view_model(&self) -> FlyoutViewModel {
         FlyoutViewModel {
             snapshots: self.snapshots.clone(),
             is_refreshing: self.is_refreshing,
             poll_interval_secs: self.config.poll_interval_secs,
             autostart_enabled: autostart::is_enabled(),
+            lang: self.lang(),
+            update_available_tag: self
+                .available_update
+                .as_ref()
+                .map(|info| info.tag_name.clone()),
+            is_updating: self.update_apply_in_flight,
         }
     }
 
@@ -142,9 +165,177 @@ impl AppController {
         let _ = self.worker_tx.send(WorkerCmd::ReloadRegistry(registry));
         if !report.errors.is_empty() {
             let first = &report.errors[0];
-            self.tray.show_notification("设备配置存在错误", first, true);
+            let lang = self.lang();
+            self.tray
+                .show_notification(lang.notify_config_error_title(), first, true);
         }
         self.trigger_poll(true);
+    }
+
+    fn set_language(&mut self, pref: LanguagePref) {
+        self.config.language = pref;
+        let _ = self.config.save();
+        let dpi = unsafe { GetDpiForSystem().max(96) };
+        self.tray.add_or_update(&self.snapshots, dpi, self.lang());
+        self.flyout.update(self.build_view_model());
+    }
+
+    fn trigger_update_check(&mut self, manual: bool) {
+        if self.update_check_in_flight || self.update_apply_in_flight {
+            return;
+        }
+        if !manual {
+            if !self.config.auto_check_updates {
+                return;
+            }
+            if self
+                .last_update_check
+                .is_some_and(|ts| ts.elapsed().as_secs() < 600)
+            {
+                return;
+            }
+        }
+        self.update_check_in_flight = true;
+        self.last_update_check = Some(Instant::now());
+        let shared = Arc::clone(&self.shared);
+        let hwnd_raw = self.hwnd as usize;
+        let _ = thread::Builder::new()
+            .name("wbm-update-check".to_string())
+            .stack_size(128 * 1024)
+            .spawn(move || {
+                enable_thread_efficiency_mode();
+                let result = updater::check_latest_release();
+                {
+                    let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.update_check = Some((manual, result));
+                }
+                unsafe {
+                    PostMessageW(hwnd_raw as HWND, WM_APP_UPDATE_CHECK_DONE, 0, 0);
+                }
+            });
+    }
+
+    fn on_update_check_done(&mut self) {
+        self.update_check_in_flight = false;
+        let outcome = {
+            let mut guard = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+            guard.update_check.take()
+        };
+        let Some((manual, result)) = outcome else {
+            return;
+        };
+        let lang = self.lang();
+        match result {
+            Ok(Some(info)) => {
+                self.available_update = Some(info);
+                self.flyout.update(self.build_view_model());
+                if manual {
+                    self.prompt_and_apply_update();
+                }
+            }
+            Ok(None) => {
+                self.available_update = None;
+                self.flyout.update(self.build_view_model());
+                if manual {
+                    self.tray.show_notification(
+                        lang.notify_up_to_date_title(),
+                        &lang.notify_up_to_date_body(env!("CARGO_PKG_VERSION")),
+                        false,
+                    );
+                }
+            }
+            Err(err) => {
+                if manual {
+                    self.tray
+                        .show_notification(lang.notify_update_error_title(), &err, true);
+                }
+            }
+        }
+    }
+
+    fn prompt_and_apply_update(&mut self) {
+        if self.update_apply_in_flight {
+            return;
+        }
+        let Some(release) = self.available_update.clone() else {
+            return;
+        };
+        self.flyout.hide();
+        let lang = self.lang();
+        let title = to_wide(lang.update_confirm_title());
+        let body = to_wide(&lang.update_confirm_body(
+            env!("CARGO_PKG_VERSION"),
+            &release.tag_name,
+            &release.notes_preview,
+        ));
+        let answer = unsafe {
+            MessageBoxW(
+                null_mut(),
+                body.as_ptr(),
+                title.as_ptr(),
+                MB_YESNO | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST,
+            )
+        };
+        if answer != IDYES {
+            return;
+        }
+
+        self.update_apply_in_flight = true;
+        self.flyout.update(self.build_view_model());
+        self.flyout.show_near(self.tray.anchor_rect());
+
+        let shared = Arc::clone(&self.shared);
+        let hwnd_raw = self.hwnd as usize;
+        let _ = thread::Builder::new()
+            .name("wbm-update-apply".to_string())
+            .stack_size(256 * 1024)
+            .spawn(move || {
+                let result = updater::apply_update(&release);
+                {
+                    let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.update_apply = Some(result);
+                }
+                unsafe {
+                    PostMessageW(hwnd_raw as HWND, WM_APP_UPDATE_APPLY_DONE, 0, 0);
+                }
+            });
+    }
+
+    fn on_update_apply_done(&mut self) {
+        self.update_apply_in_flight = false;
+        let outcome = {
+            let mut guard = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+            guard.update_apply.take()
+        };
+        let Some(result) = outcome else {
+            return;
+        };
+        let lang = self.lang();
+        match result {
+            Ok(ApplyOutcome::Restarting) => unsafe {
+                self.tray.remove();
+                self.flyout.destroy();
+                DestroyWindow(self.hwnd);
+            },
+            Ok(ApplyOutcome::OpenedReleasePage) => {
+                self.flyout.update(self.build_view_model());
+                let tag = self
+                    .available_update
+                    .as_ref()
+                    .map(|r| r.tag_name.as_str())
+                    .unwrap_or("");
+                self.tray.show_notification(
+                    lang.update_confirm_title(),
+                    &lang.notify_opened_release_body(tag),
+                    false,
+                );
+            }
+            Err(err) => {
+                self.flyout.update(self.build_view_model());
+                self.tray
+                    .show_notification(lang.notify_update_error_title(), &err, true);
+            }
+        }
     }
 
     fn toggle_flyout(&mut self) {
@@ -158,6 +349,7 @@ impl AppController {
                 self.missed_poll_while_paused = false;
                 self.trigger_poll(false);
             }
+            self.trigger_update_check(false);
         }
     }
 
@@ -168,6 +360,7 @@ impl AppController {
             self.missed_poll_while_paused = false;
             self.trigger_poll(false);
         }
+        self.trigger_update_check(false);
     }
 
     fn on_poll_done(&mut self) {
@@ -179,20 +372,14 @@ impl AppController {
         self.snapshots = snapshots;
 
         let dpi = unsafe { GetDpiForSystem().max(96) };
-        self.tray.add_or_update(&self.snapshots, dpi);
+        let lang = self.lang();
+        self.tray.add_or_update(&self.snapshots, dpi, lang);
         self.flyout.update(self.build_view_model());
 
         if self.config.low_battery_notify {
             for alert in alerts {
-                let title = if alert.critical {
-                    "外设电量严重不足"
-                } else {
-                    "外设低电量提醒"
-                };
-                let body = format!(
-                    "{} 电量仅剩 {}%，请及时充电",
-                    alert.device_name, alert.percent
-                );
+                let title = lang.notify_low_title(alert.critical);
+                let body = lang.notify_low_body(&alert.device_name, alert.percent);
                 self.tray.show_notification(title, &body, alert.critical);
             }
         }
@@ -326,11 +513,14 @@ pub fn run_tray_app(debug: bool) -> Result<(), String> {
         is_refreshing: true,
         poll_interval_secs: config.poll_interval_secs,
         autostart_enabled: autostart::is_enabled(),
+        lang: Lang::resolve(config.language),
+        update_available_tag: None,
+        is_updating: false,
     };
     let flyout = FlyoutWindow::create(hwnd, initial_vm)?;
     let mut tray = TrayIcon::new(hwnd, WM_APP_TRAY);
     let dpi = unsafe { GetDpiForSystem().max(96) };
-    tray.add_or_update(&[], dpi);
+    tray.add_or_update(&[], dpi, Lang::resolve(config.language));
 
     let poll_ms = (config.poll_interval_secs * 1000) as u32;
     let mut controller = Box::new(AppController {
@@ -346,6 +536,10 @@ pub fn run_tray_app(debug: bool) -> Result<(), String> {
         msg_activate,
         initial_trim_done: false,
         missed_poll_while_paused: false,
+        available_update: None,
+        update_check_in_flight: false,
+        update_apply_in_flight: false,
+        last_update_check: None,
     });
 
     unsafe {
@@ -396,7 +590,7 @@ unsafe extern "system" fn controller_wndproc(
 
     if msg == ctrl.msg_taskbar_created {
         let dpi = GetDpiForSystem().max(96);
-        ctrl.tray.recreate(&ctrl.snapshots, dpi);
+        ctrl.tray.recreate(&ctrl.snapshots, dpi, ctrl.lang());
         return 0;
     }
     if msg == ctrl.msg_activate {
@@ -411,17 +605,34 @@ unsafe extern "system" fn controller_wndproc(
                 WM_LBUTTONUP => ctrl.toggle_flyout(),
                 WM_RBUTTONUP | WM_CONTEXTMENU => {
                     ctrl.flyout.hide();
-                    let cmd = ctrl
-                        .tray
-                        .show_context_menu(&ctrl.config, autostart::is_enabled());
+                    let avail_tag = ctrl
+                        .available_update
+                        .as_ref()
+                        .map(|info| info.tag_name.as_str());
+                    let cmd = ctrl.tray.show_context_menu(
+                        &ctrl.config,
+                        autostart::is_enabled(),
+                        ctrl.lang(),
+                        avail_tag,
+                    );
                     match cmd {
                         CMD_OPEN_FLYOUT => ctrl.open_flyout(),
                         CMD_REFRESH_NOW => ctrl.trigger_poll(true),
                         CMD_RELOAD_CONFIG => ctrl.reload_device_registry(),
+                        CMD_CHECK_OR_APPLY_UPDATE => {
+                            if ctrl.available_update.is_some() {
+                                ctrl.prompt_and_apply_update();
+                            } else {
+                                ctrl.trigger_update_check(true);
+                            }
+                        }
                         CMD_INTERVAL_60 => ctrl.set_poll_interval(60),
                         CMD_INTERVAL_120 => ctrl.set_poll_interval(120),
                         CMD_INTERVAL_300 => ctrl.set_poll_interval(300),
                         CMD_INTERVAL_600 => ctrl.set_poll_interval(600),
+                        CMD_LANG_AUTO => ctrl.set_language(LanguagePref::Auto),
+                        CMD_LANG_EN => ctrl.set_language(LanguagePref::En),
+                        CMD_LANG_ZH => ctrl.set_language(LanguagePref::Zh),
                         CMD_TOGGLE_BLUETOOTH => {
                             ctrl.config.monitor_bluetooth = !ctrl.config.monitor_bluetooth;
                             let _ = ctrl.config.save();
@@ -429,6 +640,10 @@ unsafe extern "system" fn controller_wndproc(
                         }
                         CMD_TOGGLE_PAUSE_FULLSCREEN => {
                             ctrl.config.pause_on_fullscreen = !ctrl.config.pause_on_fullscreen;
+                            let _ = ctrl.config.save();
+                        }
+                        CMD_TOGGLE_AUTO_UPDATE => {
+                            ctrl.config.auto_check_updates = !ctrl.config.auto_check_updates;
                             let _ = ctrl.config.save();
                         }
                         CMD_TOGGLE_NOTIFY => {
@@ -452,6 +667,14 @@ unsafe extern "system" fn controller_wndproc(
             ctrl.on_poll_done();
             0
         }
+        WM_APP_UPDATE_CHECK_DONE => {
+            ctrl.on_update_check_done();
+            0
+        }
+        WM_APP_UPDATE_APPLY_DONE => {
+            ctrl.on_update_apply_done();
+            0
+        }
         WM_APP_FLYOUT_REFRESH => {
             ctrl.trigger_poll(true);
             0
@@ -462,6 +685,10 @@ unsafe extern "system" fn controller_wndproc(
         }
         WM_APP_FLYOUT_TOGGLE_AUTOSTART => {
             ctrl.toggle_autostart();
+            0
+        }
+        WM_APP_FLYOUT_APPLY_UPDATE => {
+            ctrl.prompt_and_apply_update();
             0
         }
         WM_APP_FLYOUT_HIDDEN => {
@@ -494,7 +721,7 @@ unsafe extern "system" fn controller_wndproc(
         }
         WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED => {
             let dpi = GetDpiForSystem().max(96);
-            ctrl.tray.add_or_update(&ctrl.snapshots, dpi);
+            ctrl.tray.add_or_update(&ctrl.snapshots, dpi, ctrl.lang());
             ctrl.flyout.refresh_theme();
             0
         }

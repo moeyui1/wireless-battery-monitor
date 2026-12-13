@@ -1,0 +1,426 @@
+use crate::model::{ChargeState, DeviceKind, DeviceSnapshot, ReadStatus};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LanguagePref {
+    #[default]
+    Auto,
+    En,
+    Zh,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lang {
+    En,
+    Zh,
+}
+
+impl Lang {
+    pub fn resolve(pref: LanguagePref) -> Self {
+        match pref {
+            LanguagePref::En => Self::En,
+            LanguagePref::Zh => Self::Zh,
+            LanguagePref::Auto => detect_system_lang(),
+        }
+    }
+
+    pub fn flyout_title(self) -> &'static str {
+        match self {
+            Self::Zh => "外设电量",
+            Self::En => "Wireless Battery",
+        }
+    }
+
+    pub fn refreshing(self) -> &'static str {
+        match self {
+            Self::Zh => "刷新中…",
+            Self::En => "Refreshing…",
+        }
+    }
+
+    pub fn no_devices_badge(self) -> &'static str {
+        match self {
+            Self::Zh => "无设备",
+            Self::En => "No devices",
+        }
+    }
+
+    pub fn online_badge(self, online: usize, total: usize) -> String {
+        match self {
+            Self::Zh => format!("{online}/{total} 在线"),
+            Self::En => format!("{online}/{total} online"),
+        }
+    }
+
+    pub fn empty_title(self) -> &'static str {
+        match self {
+            Self::Zh => "未检测到已适配的无线外设",
+            Self::En => "No supported wireless devices",
+        }
+    }
+
+    pub fn empty_hint(self) -> &'static str {
+        match self {
+            Self::Zh => "可运行 --scan 查看本机 HID 并在 devices.local.toml 中添加",
+            Self::En => "Run --scan to inspect HID devices & add to devices.local.toml",
+        }
+    }
+
+    pub fn start_at_login(self) -> &'static str {
+        match self {
+            Self::Zh => "开机自启",
+            Self::En => "Start at login",
+        }
+    }
+
+    pub fn format_interval(self, secs: u64) -> String {
+        match self {
+            Self::Zh => {
+                if secs >= 60 && secs.is_multiple_of(60) {
+                    format!("每 {} 分钟刷新", secs / 60)
+                } else {
+                    format!("每 {secs} 秒刷新")
+                }
+            }
+            Self::En => {
+                if secs >= 60 && secs.is_multiple_of(60) {
+                    format!("Every {} min", secs / 60)
+                } else {
+                    format!("Every {secs}s")
+                }
+            }
+        }
+    }
+
+    pub fn format_relative_time(self, now: u64, ts: u64) -> String {
+        if ts == 0 || now <= ts {
+            return match self {
+                Self::Zh => "刚刚".to_string(),
+                Self::En => "Just now".to_string(),
+            };
+        }
+        let diff = now - ts;
+        match self {
+            Self::Zh => {
+                if diff < 15 {
+                    "刚刚".to_string()
+                } else if diff < 60 {
+                    format!("{diff} 秒前")
+                } else if diff < 3600 {
+                    format!("{} 分钟前", diff / 60)
+                } else {
+                    format!("{} 小时前", diff / 3600)
+                }
+            }
+            Self::En => {
+                if diff < 15 {
+                    "Just now".to_string()
+                } else if diff < 60 {
+                    format!("{diff}s ago")
+                } else if diff < 3600 {
+                    format!("{}m ago", diff / 60)
+                } else {
+                    format!("{}h ago", diff / 3600)
+                }
+            }
+        }
+    }
+
+    pub fn device_kind_label(self, kind: DeviceKind) -> &'static str {
+        match (self, kind) {
+            (Self::Zh, DeviceKind::Mouse) => "鼠标",
+            (Self::Zh, DeviceKind::Keyboard) => "键盘",
+            (Self::Zh, DeviceKind::Headset) => "耳机",
+            (Self::Zh, DeviceKind::Gamepad) => "手柄",
+            (Self::Zh, DeviceKind::Other) => "外设",
+            (Self::En, DeviceKind::Mouse) => "Mouse",
+            (Self::En, DeviceKind::Keyboard) => "Keyboard",
+            (Self::En, DeviceKind::Headset) => "Headset",
+            (Self::En, DeviceKind::Gamepad) => "Gamepad",
+            (Self::En, DeviceKind::Other) => "Device",
+        }
+    }
+
+    pub fn charge_label(self, charge: ChargeState) -> &'static str {
+        match (self, charge) {
+            (Self::Zh, ChargeState::Discharging) => "使用中",
+            (Self::Zh, ChargeState::Charging) => "充电中",
+            (Self::Zh, ChargeState::Full) => "已充满",
+            (Self::Zh, ChargeState::Unknown) => "在线",
+            (Self::En, ChargeState::Discharging) => "In use",
+            (Self::En, ChargeState::Charging) => "Charging",
+            (Self::En, ChargeState::Full) => "Full",
+            (Self::En, ChargeState::Unknown) => "Connected",
+        }
+    }
+
+    pub fn device_status_text(self, snap: &DeviceSnapshot) -> String {
+        match &snap.reading.status {
+            ReadStatus::Online => self.charge_label(snap.reading.charge).to_string(),
+            ReadStatus::Sleeping => match (self, snap.last_good_percent) {
+                (Self::Zh, Some(pct)) => format!("休眠中 · 上次 {pct}%"),
+                (Self::Zh, None) => "休眠或关机".to_string(),
+                (Self::En, Some(pct)) => format!("Sleeping · Last {pct}%"),
+                (Self::En, None) => "Sleeping or off".to_string(),
+            },
+            ReadStatus::Disconnected => match self {
+                Self::Zh => "未连接".to_string(),
+                Self::En => "Disconnected".to_string(),
+            },
+            ReadStatus::Error(err) => match self {
+                Self::Zh => format!("读取失败: {err}"),
+                Self::En => format!("Read failed: {err}"),
+            },
+        }
+    }
+
+    pub fn tooltip_empty(self) -> &'static str {
+        match self {
+            Self::Zh => "外设电量监控\n未检测到已连接外设",
+            Self::En => "Wireless Battery Monitor\nNo connected devices",
+        }
+    }
+
+    pub fn tooltip_header(self) -> &'static str {
+        match self {
+            Self::Zh => "外设电量监控",
+            Self::En => "Wireless Battery Monitor",
+        }
+    }
+
+    pub fn tooltip_device_value(self, snap: &DeviceSnapshot) -> String {
+        match (&snap.reading.status, snap.reading.percent) {
+            (ReadStatus::Online, Some(pct)) => match (self, snap.reading.charge) {
+                (Self::Zh, ChargeState::Charging) => format!("{pct}% 充电中"),
+                (Self::Zh, ChargeState::Full) => format!("{pct}% 已充满"),
+                (Self::En, ChargeState::Charging) => format!("{pct}% Charging"),
+                (Self::En, ChargeState::Full) => format!("{pct}% Full"),
+                _ => format!("{pct}%"),
+            },
+            (ReadStatus::Sleeping, _) => match (self, snap.last_good_percent) {
+                (Self::Zh, Some(pct)) => format!("休眠({pct}%)"),
+                (Self::Zh, None) => "休眠".to_string(),
+                (Self::En, Some(pct)) => format!("Sleep({pct}%)"),
+                (Self::En, None) => "Sleep".to_string(),
+            },
+            _ => match self {
+                Self::Zh => "离线".to_string(),
+                Self::En => "Offline".to_string(),
+            },
+        }
+    }
+
+    pub fn menu_open_panel(self) -> &'static str {
+        match self {
+            Self::Zh => "打开电量面板",
+            Self::En => "Open Battery Panel",
+        }
+    }
+
+    pub fn menu_refresh(self) -> &'static str {
+        match self {
+            Self::Zh => "立即刷新",
+            Self::En => "Refresh Now",
+        }
+    }
+
+    pub fn menu_reload_config(self) -> &'static str {
+        match self {
+            Self::Zh => "重新加载设备配置",
+            Self::En => "Reload Device Config",
+        }
+    }
+
+    pub fn menu_check_updates(self, available_tag: Option<&str>) -> String {
+        match (self, available_tag) {
+            (Self::Zh, Some(tag)) => format!("更新到 {tag}…"),
+            (Self::Zh, None) => "检查更新".to_string(),
+            (Self::En, Some(tag)) => format!("Update to {tag}…"),
+            (Self::En, None) => "Check for Updates".to_string(),
+        }
+    }
+
+    pub fn menu_interval(self) -> &'static str {
+        match self {
+            Self::Zh => "刷新间隔",
+            Self::En => "Poll Interval",
+        }
+    }
+
+    pub fn menu_interval_mins(self, mins: u64) -> String {
+        match self {
+            Self::Zh => format!("{mins} 分钟"),
+            Self::En => format!("{mins} min"),
+        }
+    }
+
+    pub fn menu_language(self) -> &'static str {
+        match self {
+            Self::Zh => "语言 / Language",
+            Self::En => "Language / 语言",
+        }
+    }
+
+    pub fn menu_lang_auto(self) -> &'static str {
+        match self {
+            Self::Zh => "跟随系统 (Auto)",
+            Self::En => "Follow System (Auto)",
+        }
+    }
+
+    pub fn menu_bluetooth(self) -> &'static str {
+        match self {
+            Self::Zh => "监控蓝牙设备",
+            Self::En => "Monitor Bluetooth Devices",
+        }
+    }
+
+    pub fn menu_pause_fullscreen(self) -> &'static str {
+        match self {
+            Self::Zh => "全屏时暂停轮询",
+            Self::En => "Pause in Fullscreen",
+        }
+    }
+
+    pub fn menu_auto_check_updates(self) -> &'static str {
+        match self {
+            Self::Zh => "打开面板时检查更新",
+            Self::En => "Check Updates on Open",
+        }
+    }
+
+    pub fn menu_low_notify(self, threshold: u8) -> String {
+        match self {
+            Self::Zh => format!("低电量提醒 ({threshold}%)"),
+            Self::En => format!("Low Battery Alerts ({threshold}%)"),
+        }
+    }
+
+    pub fn menu_autostart(self) -> &'static str {
+        match self {
+            Self::Zh => "开机自启动",
+            Self::En => "Launch at Startup",
+        }
+    }
+
+    pub fn menu_exit(self) -> &'static str {
+        match self {
+            Self::Zh => "退出",
+            Self::En => "Exit",
+        }
+    }
+
+    pub fn notify_low_title(self, critical: bool) -> &'static str {
+        match (self, critical) {
+            (Self::Zh, true) => "外设电量严重不足",
+            (Self::Zh, false) => "外设低电量提醒",
+            (Self::En, true) => "Critical Peripheral Battery",
+            (Self::En, false) => "Low Peripheral Battery",
+        }
+    }
+
+    pub fn notify_low_body(self, name: &str, percent: u8) -> String {
+        match self {
+            Self::Zh => format!("{name} 电量仅剩 {percent}%，请及时充电"),
+            Self::En => format!("{name} is down to {percent}%. Please charge soon."),
+        }
+    }
+
+    pub fn notify_config_error_title(self) -> &'static str {
+        match self {
+            Self::Zh => "设备配置存在错误",
+            Self::En => "Device Config Error",
+        }
+    }
+
+    pub fn flyout_update_banner(self, tag: &str) -> String {
+        match self {
+            Self::Zh => format!("发现新版本 {tag}"),
+            Self::En => format!("Update {tag} available"),
+        }
+    }
+
+    pub fn flyout_update_button(self) -> &'static str {
+        match self {
+            Self::Zh => "更新",
+            Self::En => "Update",
+        }
+    }
+
+    pub fn flyout_updating_banner(self, tag: &str) -> String {
+        match self {
+            Self::Zh => format!("正在下载并校验 {tag}…"),
+            Self::En => format!("Downloading & verifying {tag}…"),
+        }
+    }
+
+    pub fn update_confirm_title(self) -> &'static str {
+        match self {
+            Self::Zh => "发现新版本",
+            Self::En => "Update Available",
+        }
+    }
+
+    pub fn update_confirm_body(self, current: &str, new_tag: &str, notes: &str) -> String {
+        let notes_block = if notes.trim().is_empty() {
+            String::new()
+        } else {
+            format!("\n\n{}", notes.trim())
+        };
+        match self {
+            Self::Zh => format!(
+                "发现新版本 {new_tag}（当前 v{current}）。{notes_block}\n\n是否立即下载、校验并重启更新？"
+            ),
+            Self::En => format!(
+                "A new version {new_tag} is available (current: v{current}).{notes_block}\n\nDownload, verify SHA-256, and restart now?"
+            ),
+        }
+    }
+
+    pub fn notify_up_to_date_title(self) -> &'static str {
+        match self {
+            Self::Zh => "已是最新版本",
+            Self::En => "Up to Date",
+        }
+    }
+
+    pub fn notify_up_to_date_body(self, current: &str) -> String {
+        match self {
+            Self::Zh => format!("当前版本 v{current} 已经是最新正式版。"),
+            Self::En => format!("v{current} is the latest release."),
+        }
+    }
+
+    pub fn notify_update_error_title(self) -> &'static str {
+        match self {
+            Self::Zh => "检查或更新失败",
+            Self::En => "Update Failed",
+        }
+    }
+
+    pub fn notify_opened_release_body(self, tag: &str) -> String {
+        match self {
+            Self::Zh => format!("当前目录不可直接覆写，已在浏览器打开 {tag} 发布页供手动下载。"),
+            Self::En => {
+                format!("Install folder is read-only. Opened {tag} release page in your browser.")
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn detect_system_lang() -> Lang {
+    use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
+    let lang_id = unsafe { GetUserDefaultUILanguage() };
+    if (lang_id & 0x03FF) == 0x04 {
+        Lang::Zh
+    } else {
+        Lang::En
+    }
+}
+
+#[cfg(not(windows))]
+fn detect_system_lang() -> Lang {
+    Lang::En
+}
