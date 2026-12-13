@@ -7,6 +7,8 @@ pub struct AppConfig {
     pub poll_interval_secs: u64,
     #[serde(default = "default_true")]
     pub low_battery_notify: bool,
+    #[serde(default = "default_true")]
+    pub pause_on_fullscreen: bool,
     #[serde(default = "default_low_threshold")]
     pub low_battery_threshold: u8,
     #[serde(default = "default_critical_threshold")]
@@ -14,7 +16,7 @@ pub struct AppConfig {
 }
 
 fn default_poll_interval() -> u64 {
-    60
+    300
 }
 
 fn default_true() -> bool {
@@ -34,6 +36,7 @@ impl Default for AppConfig {
         Self {
             poll_interval_secs: default_poll_interval(),
             low_battery_notify: true,
+            pause_on_fullscreen: true,
             low_battery_threshold: default_low_threshold(),
             critical_battery_threshold: default_critical_threshold(),
         }

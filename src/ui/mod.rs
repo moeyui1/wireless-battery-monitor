@@ -20,8 +20,9 @@ use std::ptr::{null, null_mut};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use tray::{
-    TrayIcon, CMD_EXIT, CMD_INTERVAL_120, CMD_INTERVAL_30, CMD_INTERVAL_300, CMD_INTERVAL_60,
+    TrayIcon, CMD_EXIT, CMD_INTERVAL_120, CMD_INTERVAL_300, CMD_INTERVAL_60, CMD_INTERVAL_600,
     CMD_OPEN_FLYOUT, CMD_REFRESH_NOW, CMD_RELOAD_CONFIG, CMD_TOGGLE_AUTOSTART, CMD_TOGGLE_NOTIFY,
+    CMD_TOGGLE_PAUSE_FULLSCREEN,
 };
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, WPARAM,
@@ -34,6 +35,10 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::HiDpi::{
     GetDpiForSystem, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+use windows_sys::Win32::UI::Shell::{
+    SHQueryUserNotificationState, QUNS_BUSY, QUNS_NOT_PRESENT, QUNS_PRESENTATION_MODE,
+    QUNS_RUNNING_D3D_FULL_SCREEN,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
@@ -79,6 +84,7 @@ struct AppController {
     msg_taskbar_created: u32,
     msg_activate: u32,
     initial_trim_done: bool,
+    missed_poll_while_paused: bool,
 }
 
 impl AppController {
@@ -115,10 +121,10 @@ impl AppController {
 
     fn cycle_poll_interval(&mut self) {
         let next = match self.config.poll_interval_secs {
-            0..=30 => 60,
-            31..=60 => 120,
+            0..=60 => 120,
             61..=120 => 300,
-            _ => 30,
+            121..=300 => 600,
+            _ => 60,
         };
         self.set_poll_interval(next);
     }
@@ -146,12 +152,20 @@ impl AppController {
         } else if !self.flyout.recently_hidden() {
             self.flyout.update(self.build_view_model());
             self.flyout.show_near(self.tray.anchor_rect());
+            if self.missed_poll_while_paused {
+                self.missed_poll_while_paused = false;
+                self.trigger_poll(false);
+            }
         }
     }
 
     fn open_flyout(&mut self) {
         self.flyout.update(self.build_view_model());
         self.flyout.show_near(self.tray.anchor_rect());
+        if self.missed_poll_while_paused {
+            self.missed_poll_while_paused = false;
+            self.trigger_poll(false);
+        }
     }
 
     fn on_poll_done(&mut self) {
@@ -327,6 +341,7 @@ pub fn run_tray_app(debug: bool) -> Result<(), String> {
         msg_taskbar_created,
         msg_activate,
         initial_trim_done: false,
+        missed_poll_while_paused: false,
     });
 
     unsafe {
@@ -399,10 +414,14 @@ unsafe extern "system" fn controller_wndproc(
                         CMD_OPEN_FLYOUT => ctrl.open_flyout(),
                         CMD_REFRESH_NOW => ctrl.trigger_poll(true),
                         CMD_RELOAD_CONFIG => ctrl.reload_device_registry(),
-                        CMD_INTERVAL_30 => ctrl.set_poll_interval(30),
                         CMD_INTERVAL_60 => ctrl.set_poll_interval(60),
                         CMD_INTERVAL_120 => ctrl.set_poll_interval(120),
                         CMD_INTERVAL_300 => ctrl.set_poll_interval(300),
+                        CMD_INTERVAL_600 => ctrl.set_poll_interval(600),
+                        CMD_TOGGLE_PAUSE_FULLSCREEN => {
+                            ctrl.config.pause_on_fullscreen = !ctrl.config.pause_on_fullscreen;
+                            let _ = ctrl.config.save();
+                        }
                         CMD_TOGGLE_NOTIFY => {
                             ctrl.config.low_battery_notify = !ctrl.config.low_battery_notify;
                             let _ = ctrl.config.save();
@@ -442,10 +461,19 @@ unsafe extern "system" fn controller_wndproc(
         }
         WM_TIMER => {
             if wparam == TIMER_POLL_ID {
-                ctrl.trigger_poll(false);
+                if should_pause_scheduled_poll(ctrl.config.pause_on_fullscreen) {
+                    ctrl.missed_poll_while_paused = true;
+                } else {
+                    ctrl.missed_poll_while_paused = false;
+                    ctrl.trigger_poll(false);
+                }
             } else if wparam == TIMER_DEVICE_DEBOUNCE_ID {
                 KillTimer(hwnd, TIMER_DEVICE_DEBOUNCE_ID);
-                ctrl.trigger_poll(true);
+                if should_pause_scheduled_poll(ctrl.config.pause_on_fullscreen) {
+                    ctrl.missed_poll_while_paused = true;
+                } else {
+                    ctrl.trigger_poll(true);
+                }
             }
             0
         }
@@ -491,5 +519,22 @@ fn enable_thread_efficiency_mode() {
             (&state as *const THREAD_POWER_THROTTLING_STATE) as *const _,
             size_of::<THREAD_POWER_THROTTLING_STATE>() as u32,
         );
+    }
+}
+
+fn should_pause_scheduled_poll(pause_on_fullscreen: bool) -> bool {
+    unsafe {
+        let mut state = 0i32;
+        if SHQueryUserNotificationState(&mut state) != 0 {
+            return false;
+        }
+        if state == QUNS_NOT_PRESENT {
+            return true;
+        }
+        pause_on_fullscreen
+            && matches!(
+                state,
+                QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE
+            )
     }
 }

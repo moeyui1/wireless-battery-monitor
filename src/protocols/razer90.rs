@@ -39,7 +39,7 @@ impl Razer90Driver {
     ) -> Result<Option<Vec<u8>>, String> {
         let pkt = Self::build_packet(tx_id, cmd_class, cmd_id, 0x02);
 
-        for attempt in 0..8 {
+        for attempt in 0..4 {
             if debug {
                 eprintln!(
                     "[razer90] TX attempt={attempt} cmd={cmd_class:02x}/{cmd_id:02x}: {}",
@@ -48,7 +48,8 @@ impl Razer90Driver {
             }
             transport.set_feature(&pkt)?;
 
-            for poll in 0..10 {
+            let mut foreign_reply_hits = 0u8;
+            for poll in 0..6 {
                 #[cfg(not(test))]
                 std::thread::sleep(Duration::from_millis(5));
 
@@ -57,6 +58,18 @@ impl Razer90Driver {
                     continue;
                 }
                 if resp[2] != tx_id || resp[7] != cmd_class || resp[8] != cmd_id {
+                    foreign_reply_hits += 1;
+                    if foreign_reply_hits >= 2 {
+                        if debug {
+                            eprintln!(
+                                "[razer90] slot preempted by cmd={:02x}/{:02x}, backing off",
+                                resp[7], resp[8]
+                            );
+                        }
+                        #[cfg(not(test))]
+                        std::thread::sleep(Duration::from_millis(8));
+                        break;
+                    }
                     continue;
                 }
                 if compute_crc(&resp) != resp[89] {
@@ -247,5 +260,27 @@ mod tests {
         let reading = Razer90Driver.read_battery(&mut transport, &test_spec(), false);
         assert_eq!(reading.status, ReadStatus::Sleeping);
         assert_eq!(reading.percent, None);
+    }
+
+    #[test]
+    fn bails_out_early_when_synapse_repeatedly_preempts_slot() {
+        let mut transport = MockTransport::default();
+        transport
+            .feature_replies
+            .push_back(Ok(make_reply(STATUS_SUCCESS, 0x1B, 0x0F, 0x03, 0x01)));
+        transport
+            .feature_replies
+            .push_back(Ok(make_reply(STATUS_SUCCESS, 0x1C, 0x0F, 0x03, 0x02)));
+        transport
+            .feature_replies
+            .push_back(Ok(make_reply(STATUS_SUCCESS, 0x1F, 0x07, 0x80, 0x6E)));
+        transport
+            .feature_replies
+            .push_back(Ok(make_reply(STATUS_SUCCESS, 0x1F, 0x07, 0x84, 0x00)));
+
+        let reading = Razer90Driver.read_battery(&mut transport, &test_spec(), false);
+        assert_eq!(reading.status, ReadStatus::Online);
+        assert_eq!(reading.percent, Some(43));
+        assert_eq!(transport.sent_features.len(), 3);
     }
 }

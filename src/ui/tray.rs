@@ -24,12 +24,13 @@ pub const TRAY_ICON_ID: u32 = 1;
 pub const CMD_OPEN_FLYOUT: u32 = 1001;
 pub const CMD_REFRESH_NOW: u32 = 1002;
 pub const CMD_RELOAD_CONFIG: u32 = 1003;
-pub const CMD_INTERVAL_30: u32 = 1010;
 pub const CMD_INTERVAL_60: u32 = 1011;
 pub const CMD_INTERVAL_120: u32 = 1012;
 pub const CMD_INTERVAL_300: u32 = 1013;
+pub const CMD_INTERVAL_600: u32 = 1014;
 pub const CMD_TOGGLE_NOTIFY: u32 = 1020;
 pub const CMD_TOGGLE_AUTOSTART: u32 = 1021;
+pub const CMD_TOGGLE_PAUSE_FULLSCREEN: u32 = 1022;
 pub const CMD_EXIT: u32 = 1099;
 
 #[derive(PartialEq, Eq)]
@@ -185,14 +186,8 @@ impl TrayIcon {
             if !interval_menu.is_null() {
                 append_item(
                     interval_menu,
-                    CMD_INTERVAL_30,
-                    "30 秒",
-                    config.poll_interval_secs == 30,
-                );
-                append_item(
-                    interval_menu,
                     CMD_INTERVAL_60,
-                    "60 秒",
+                    "1 分钟",
                     config.poll_interval_secs == 60,
                 );
                 append_item(
@@ -207,10 +202,22 @@ impl TrayIcon {
                     "5 分钟",
                     config.poll_interval_secs == 300,
                 );
+                append_item(
+                    interval_menu,
+                    CMD_INTERVAL_600,
+                    "10 分钟",
+                    config.poll_interval_secs == 600,
+                );
                 let sub_label = to_wide("刷新间隔");
                 AppendMenuW(menu, MF_POPUP, interval_menu as usize, sub_label.as_ptr());
             }
 
+            append_item(
+                menu,
+                CMD_TOGGLE_PAUSE_FULLSCREEN,
+                "全屏时暂停轮询",
+                config.pause_on_fullscreen,
+            );
             let notify_label = format!("低电量提醒 ({}%)", config.low_battery_threshold);
             append_item(
                 menu,
