@@ -1,0 +1,4 @@
+/target/
+*.log
+devices.local.toml
+config.toml

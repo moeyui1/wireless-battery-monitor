@@ -1,0 +1,58 @@
+# Razer 90-byte Feature Report wireless peripherals.
+# Add new Razer models here without touching Rust code.
+
+[[devices]]
+id = "razer-basilisk-v3-pro-wireless"
+name = "Razer Basilisk V3 Pro"
+kind = "mouse"
+vendor_id = 0x1532
+product_id = 0x00AB
+usage_page = 0x0001
+usage = 0x0002
+feature_len = 91
+protocol = "razer90"
+
+[devices.params]
+transaction_id = 0x1F
+
+[[devices]]
+id = "razer-basilisk-v3-pro-wired"
+name = "Razer Basilisk V3 Pro (Wired)"
+kind = "mouse"
+vendor_id = 0x1532
+product_id = 0x00AA
+usage_page = 0x0001
+usage = 0x0002
+feature_len = 91
+protocol = "razer90"
+
+[devices.params]
+transaction_id = 0x1F
+
+[[devices]]
+id = "razer-viper-v2-pro-wireless"
+name = "Razer Viper V2 Pro"
+kind = "mouse"
+vendor_id = 0x1532
+product_id = 0x00A6
+usage_page = 0x0001
+usage = 0x0002
+feature_len = 91
+protocol = "razer90"
+
+[devices.params]
+transaction_id = 0x1F
+
+[[devices]]
+id = "razer-deathadder-v3-pro-wireless"
+name = "Razer DeathAdder V3 Pro"
+kind = "mouse"
+vendor_id = 0x1532
+product_id = 0x00B7
+usage_page = 0x0001
+usage = 0x0002
+feature_len = 91
+protocol = "razer90"
+
+[devices.params]
+transaction_id = 0x1F

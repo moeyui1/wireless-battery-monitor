@@ -1,0 +1,65 @@
+# MCHOSE 2.4G wireless peripherals.
+# G87 V3 / K87 V3 / G98 V3 share the QHW HID protocol on UsagePage 0xFF80.
+
+[[devices]]
+id = "mchose-g87-v3-24g"
+name = "MCHOSE G87 V3"
+kind = "keyboard"
+vendor_id = 0x3837
+product_id = 0x1015
+product_contains = "G87 V3"
+usage_page = 0xFF80
+usage = 0x0001
+input_len = 64
+output_len = 64
+protocol = "mchose_qhw"
+
+[[devices]]
+id = "mchose-k87-v3-24g"
+name = "MCHOSE K87 V3"
+kind = "keyboard"
+vendor_id = 0x3837
+product_id = 0x1015
+product_contains = "K87 V3"
+usage_page = 0xFF80
+usage = 0x0001
+input_len = 64
+output_len = 64
+protocol = "mchose_qhw"
+
+[[devices]]
+id = "mchose-g98-v3-24g"
+name = "MCHOSE G98 V3"
+kind = "keyboard"
+vendor_id = 0x3837
+product_id = 0x1015
+product_contains = "G98 V3"
+usage_page = 0xFF80
+usage = 0x0001
+input_len = 64
+output_len = 64
+protocol = "mchose_qhw"
+
+[[devices]]
+id = "mchose-x9-24g"
+name = "MCHOSE X9"
+kind = "headset"
+vendor_id = 0x3837
+product_id = 0x6045
+product_contains = "MCHOSE X9"
+usage_page = 0xFF90
+usage = 0x0001
+input_len = 64
+output_len = 64
+protocol = "generic_frame"
+
+[devices.params]
+report_len = 64
+request_hex = "55 65 01"
+reply_prefix_hex = "55 65"
+battery_offset = 2
+status_offset = 3
+charging_values = [3]
+full_values = [4]
+discharging_values = [2]
+sleeping_values = [0x1A]
