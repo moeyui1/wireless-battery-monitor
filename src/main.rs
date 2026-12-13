@@ -225,13 +225,24 @@ fn run_once(as_json: bool, debug: bool, include_bluetooth: bool) {
         } else {
             format!("{:04X}:{:04X}", snap.vendor_id, snap.product_id)
         };
-        println!(
-            "[{}] {} ({}) : {} · {}",
-            lang.device_kind_label(snap.kind),
-            snap.name,
-            id_tag,
-            pct,
-            lang.device_status_text(snap)
-        );
+        let status = lang.device_status_text(snap);
+        if status.is_empty() {
+            println!(
+                "[{}] {} ({}) : {}",
+                lang.device_kind_label(snap.kind),
+                snap.name,
+                id_tag,
+                pct,
+            );
+        } else {
+            println!(
+                "[{}] {} ({}) : {} · {}",
+                lang.device_kind_label(snap.kind),
+                snap.name,
+                id_tag,
+                pct,
+                status,
+            );
+        }
     }
 }

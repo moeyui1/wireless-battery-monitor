@@ -877,10 +877,6 @@ fn draw_device_card(
         (ReadStatus::Online, Some(val)) => format!("{val}%"),
         _ => "--".to_string(),
     };
-    if matches!(snap.reading.charge, ChargeState::Charging) {
-        let bolt_x = content_x + content_w - (pct_str.len() as f32 * 9.5 + 16.0) * s;
-        canvas.draw_bolt_icon(bolt_x, y + 13.0 * s, 14.0 * s, p.accent_charging);
-    }
     canvas.draw_text(
         &pct_str,
         BoxRect::new(content_x + content_w - pct_w, y + 9.0 * s, pct_w, 22.0 * s),
@@ -893,10 +889,17 @@ fn draw_device_card(
     // Row 2: Pill progress bar
     let bar_y = y + 38.0 * s;
     let bar_h = 4.5 * s;
-    canvas.fill_rounded_rect(content_x, bar_y, content_w, bar_h, bar_h * 0.5, p.bar_track);
+    let is_charging = matches!(snap.reading.charge, ChargeState::Charging);
+    let bolt_sz = 12.0 * s;
+    let bar_w = if is_charging {
+        (content_w - bolt_sz - 4.0 * s).max(24.0 * s)
+    } else {
+        content_w
+    };
+    canvas.fill_rounded_rect(content_x, bar_y, bar_w, bar_h, bar_h * 0.5, p.bar_track);
     if let Some(pct) = snap.display_percent() {
         let frac = (pct as f32 / 100.0).clamp(0.0, 1.0);
-        let fill_w = (content_w * frac).max(bar_h);
+        let fill_w = (bar_w * frac).max(bar_h);
         let fill_color = if snap.is_live() {
             accent
         } else {
@@ -904,18 +907,31 @@ fn draw_device_card(
         };
         canvas.fill_rounded_rect(content_x, bar_y, fill_w, bar_h, bar_h * 0.5, fill_color);
     }
+    if is_charging {
+        let bolt_x = content_x + bar_w + 4.0 * s;
+        let bolt_y = bar_y + (bar_h - bolt_sz) * 0.5;
+        canvas.draw_bolt_icon(bolt_x, bolt_y, bolt_sz, p.accent_charging);
+    }
 
     // Row 3: Status caption + relative update time
     let status_y = y + 48.0 * s;
     let time_w = 64.0 * s;
-    canvas.draw_text(
-        &lang.device_status_text(snap),
-        BoxRect::new(content_x, status_y, content_w - time_w, 18.0 * s),
-        11.0 * s,
-        false,
-        HAlign::Left,
-        p.text_secondary,
-    );
+    let status_text = lang.device_status_text(snap);
+    if !status_text.is_empty() {
+        let status_color = if is_charging {
+            p.accent_charging
+        } else {
+            p.text_secondary
+        };
+        canvas.draw_text(
+            &status_text,
+            BoxRect::new(content_x, status_y, content_w - time_w, 18.0 * s),
+            11.0 * s,
+            false,
+            HAlign::Left,
+            status_color,
+        );
+    }
     let ago = lang.format_relative_time(now, snap.updated_at);
     canvas.draw_text(
         &ago,

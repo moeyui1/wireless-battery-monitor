@@ -144,14 +144,9 @@ impl Lang {
 
     pub fn charge_label(self, charge: ChargeState) -> &'static str {
         match (self, charge) {
-            (Self::Zh, ChargeState::Discharging) => "使用中",
             (Self::Zh, ChargeState::Charging) => "充电中",
-            (Self::Zh, ChargeState::Full) => "已充满",
-            (Self::Zh, ChargeState::Unknown) => "在线",
-            (Self::En, ChargeState::Discharging) => "In use",
             (Self::En, ChargeState::Charging) => "Charging",
-            (Self::En, ChargeState::Full) => "Full",
-            (Self::En, ChargeState::Unknown) => "Connected",
+            _ => "",
         }
     }
 
@@ -193,9 +188,7 @@ impl Lang {
         match (&snap.reading.status, snap.reading.percent) {
             (ReadStatus::Online, Some(pct)) => match (self, snap.reading.charge) {
                 (Self::Zh, ChargeState::Charging) => format!("{pct}% 充电中"),
-                (Self::Zh, ChargeState::Full) => format!("{pct}% 已充满"),
                 (Self::En, ChargeState::Charging) => format!("{pct}% Charging"),
-                (Self::En, ChargeState::Full) => format!("{pct}% Full"),
                 _ => format!("{pct}%"),
             },
             (ReadStatus::Sleeping, _) => match (self, snap.last_good_percent) {

@@ -144,6 +144,8 @@ impl ProtocolDriver for Razer90Driver {
             };
 
         let raw_level = bat_resp[10];
+        #[cfg(not(test))]
+        std::thread::sleep(Duration::from_millis(10));
         let charging =
             match Self::query_command(transport, tx_id, CMD_CLASS_POWER, CMD_GET_CHARGING, debug) {
                 Ok(Some(resp)) => Some(resp[10] != 0),

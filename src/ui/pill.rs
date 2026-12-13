@@ -679,7 +679,14 @@ pub(crate) fn paint_pill(
             cell_x + dot + 3.5 * s
         };
 
-        let bar_w = (cell_x + col_w - bar_x).max(12.0 * s);
+        let is_charging = matches!(snap.reading.charge, ChargeState::Charging);
+        let bolt_sz = (bar_h * 1.85).clamp(6.5 * s, 10.5 * s);
+        let bolt_gap = 2.0 * s;
+        let bar_w = if is_charging {
+            (cell_x + col_w - bar_x - bolt_sz - bolt_gap).max(10.0 * s)
+        } else {
+            (cell_x + col_w - bar_x).max(12.0 * s)
+        };
         canvas.fill_rounded_rect(bar_x, bar_y, bar_w, bar_h, bar_h * 0.5, track_col);
 
         if let Some(pct) = snap.display_percent() {
@@ -695,15 +702,10 @@ pub(crate) fn paint_pill(
             canvas.fill_rounded_rect(bar_x, bar_y, fill_w, bar_h, bar_h * 0.5, fill_col);
         }
 
-        if matches!(snap.reading.charge, ChargeState::Charging) {
-            let dot = (bar_h * 0.85).max(3.0 * s);
-            canvas.fill_ellipse(
-                bar_x + bar_w - dot,
-                bar_y + (bar_h - dot) * 0.5,
-                dot,
-                dot,
-                0xFFFF_FFFF,
-            );
+        if is_charging {
+            let bolt_x = bar_x + bar_w + bolt_gap;
+            let bolt_y = bar_y + (bar_h - bolt_sz) * 0.5;
+            canvas.draw_bolt_icon(bolt_x, bolt_y, bolt_sz, palette.accent_charging);
         }
     }
 }
