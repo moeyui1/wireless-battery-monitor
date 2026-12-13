@@ -283,10 +283,24 @@ impl Lang {
         }
     }
 
-    pub fn menu_mode_capsule(self) -> &'static str {
+    pub fn menu_mode_capsule_tray(self) -> &'static str {
         match self {
-            Self::Zh => "任务栏胶囊",
-            Self::En => "Taskbar Capsule",
+            Self::Zh => "任务栏胶囊（托盘左侧）",
+            Self::En => "Taskbar Capsule (Left of Tray)",
+        }
+    }
+
+    pub fn menu_mode_capsule_left(self) -> &'static str {
+        match self {
+            Self::Zh => "任务栏胶囊（任务栏最左）",
+            Self::En => "Taskbar Capsule (Taskbar Left)",
+        }
+    }
+
+    pub fn menu_reset_capsule_pos(self) -> &'static str {
+        match self {
+            Self::Zh => "重置胶囊位置",
+            Self::En => "Reset Capsule Position",
         }
     }
 

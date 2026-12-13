@@ -11,6 +11,14 @@ pub enum DisplayMode {
     TrayIcon,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CapsuleAnchor {
+    #[default]
+    TrayLeft,
+    TaskbarLeft,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     #[serde(default = "default_poll_interval")]
@@ -25,6 +33,8 @@ pub struct AppConfig {
     pub auto_check_updates: bool,
     #[serde(default)]
     pub display_mode: DisplayMode,
+    #[serde(default)]
+    pub capsule_anchor: CapsuleAnchor,
     #[serde(default)]
     pub pill_offset_x: i32,
     #[serde(default)]
@@ -60,6 +70,7 @@ impl Default for AppConfig {
             monitor_bluetooth: true,
             auto_check_updates: true,
             display_mode: DisplayMode::Capsule,
+            capsule_anchor: CapsuleAnchor::TrayLeft,
             pill_offset_x: 0,
             language: LanguagePref::Auto,
             low_battery_threshold: default_low_threshold(),

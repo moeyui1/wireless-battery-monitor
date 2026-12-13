@@ -1,17 +1,25 @@
 use super::gdiplus::{render_to_pargb_surface, BoxRect, Canvas};
 use super::theme::{is_taskbar_light_theme, Palette};
+use crate::config::CapsuleAnchor;
 use crate::model::{ChargeState, DeviceSnapshot};
 use std::ffi::{c_void, OsStr};
 use std::mem::{size_of, zeroed};
 use std::os::windows::ffi::OsStrExt;
 use std::ptr::{null, null_mut};
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
+use std::sync::OnceLock;
+use windows_sys::Win32::Foundation::{
+    ERROR_SUCCESS, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
+};
 use windows_sys::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, GetMonitorInfoW,
     MonitorFromWindow, ReleaseDC, SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO,
     BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Registry::{
+    RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
+    KEY_QUERY_VALUE, REG_DWORD, REG_SZ,
+};
 use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows_sys::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -38,11 +46,21 @@ pub const WM_APP_PILL_OFFSET_CHANGED: u32 = 0x8000 + 33;
 const LOGICAL_WIDTH: f32 = 88.0;
 const LOGICAL_HEIGHT: f32 = 34.0;
 const LOGICAL_GAP_FROM_TRAY: f32 = 8.0;
+const LOGICAL_LEFT_EDGE_PAD: f32 = 12.0;
+const LOGICAL_WIDGETS_SAFE_PAD: f32 = 164.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PillStatus {
+    Visible,
+    HiddenTemporarily,
+    UnsupportedTaskbar,
+}
 
 struct PillState {
     owner_hwnd: HWND,
     snapshots: Vec<DeviceSnapshot>,
     enabled: bool,
+    anchor: CapsuleAnchor,
     hover: bool,
     tracking_mouse: bool,
     offset_x: i32,
@@ -61,7 +79,12 @@ pub struct TaskbarPillWindow {
 }
 
 impl TaskbarPillWindow {
-    pub fn create(owner_hwnd: HWND, enabled: bool, offset_x: i32) -> Result<Self, String> {
+    pub fn create(
+        owner_hwnd: HWND,
+        enabled: bool,
+        anchor: CapsuleAnchor,
+        offset_x: i32,
+    ) -> Result<Self, String> {
         let class_name = to_wide("WbmTaskbarPillWindow");
         unsafe {
             let hinstance = GetModuleHandleW(null());
@@ -103,6 +126,7 @@ impl TaskbarPillWindow {
                 owner_hwnd,
                 snapshots: Vec::new(),
                 enabled,
+                anchor,
                 hover: false,
                 tracking_mouse: false,
                 offset_x,
@@ -120,19 +144,32 @@ impl TaskbarPillWindow {
                 (&mut *state as *mut PillState) as isize,
             );
             let mut pill = Self { hwnd, state };
-            pill.sync(true);
+            let _ = pill.sync(true);
             Ok(pill)
         }
     }
 
-    pub fn set_enabled(&mut self, enabled: bool) {
+    pub fn set_enabled(&mut self, enabled: bool) -> PillStatus {
         self.state.enabled = enabled;
-        self.sync(true);
+        self.sync(true)
     }
 
-    pub fn update_snapshots(&mut self, snapshots: Vec<DeviceSnapshot>) {
+    pub fn set_anchor(&mut self, anchor: CapsuleAnchor, reset_offset: bool) -> PillStatus {
+        self.state.anchor = anchor;
+        if reset_offset {
+            self.state.offset_x = 0;
+        }
+        self.sync(true)
+    }
+
+    pub fn reset_offset(&mut self) -> PillStatus {
+        self.state.offset_x = 0;
+        self.sync(true)
+    }
+
+    pub fn update_snapshots(&mut self, snapshots: Vec<DeviceSnapshot>) -> PillStatus {
         self.state.snapshots = snapshots;
-        self.sync(true);
+        self.sync(true)
     }
 
     pub fn offset_x(&self) -> i32 {
@@ -153,10 +190,8 @@ impl TaskbarPillWindow {
         }
     }
 
-    pub fn sync(&mut self, force_redraw: bool) {
-        unsafe {
-            sync_pill_inner(self.hwnd, &mut self.state, force_redraw);
-        }
+    pub fn sync(&mut self, force_redraw: bool) -> PillStatus {
+        unsafe { sync_pill_inner(self.hwnd, &mut self.state, force_redraw) }
     }
 
     pub fn destroy(&mut self) {
@@ -176,19 +211,28 @@ impl Drop for TaskbarPillWindow {
     }
 }
 
-unsafe fn sync_pill_inner(hwnd: HWND, state: &mut PillState, force_redraw: bool) {
+unsafe fn sync_pill_inner(hwnd: HWND, state: &mut PillState, force_redraw: bool) -> PillStatus {
     if !state.enabled || is_fullscreen_or_locked() {
         if IsWindowVisible(hwnd) != 0 {
             ShowWindow(hwnd, SW_HIDE);
         }
-        return;
+        return PillStatus::HiddenTemporarily;
     }
 
-    let Some((rect, scale)) = compute_taskbar_pill_rect(state.offset_x) else {
-        if IsWindowVisible(hwnd) != 0 {
-            ShowWindow(hwnd, SW_HIDE);
+    let (rect, scale) = match compute_taskbar_pill_rect(state.anchor, state.offset_x) {
+        TaskbarPlacement::Ready(r, sc) => (r, sc),
+        TaskbarPlacement::TemporarilyHidden => {
+            if IsWindowVisible(hwnd) != 0 {
+                ShowWindow(hwnd, SW_HIDE);
+            }
+            return PillStatus::HiddenTemporarily;
         }
-        return;
+        TaskbarPlacement::Unsupported => {
+            if IsWindowVisible(hwnd) != 0 {
+                ShowWindow(hwnd, SW_HIDE);
+            }
+            return PillStatus::UnsupportedTaskbar;
+        }
     };
 
     let light_taskbar = is_taskbar_light_theme();
@@ -220,6 +264,13 @@ unsafe fn sync_pill_inner(hwnd: HWND, state: &mut PillState, force_redraw: bool)
         0,
         SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
     );
+    PillStatus::Visible
+}
+
+enum TaskbarPlacement {
+    Ready(RECT, f32),
+    TemporarilyHidden,
+    Unsupported,
 }
 
 unsafe fn is_fullscreen_or_locked() -> bool {
@@ -233,19 +284,22 @@ unsafe fn is_fullscreen_or_locked() -> bool {
     )
 }
 
-unsafe fn compute_taskbar_pill_rect(offset_x: i32) -> Option<(RECT, f32)> {
+unsafe fn compute_taskbar_pill_rect(anchor: CapsuleAnchor, offset_x: i32) -> TaskbarPlacement {
     let tray_wnd = FindWindowW(to_wide("Shell_TrayWnd").as_ptr(), null());
     if tray_wnd.is_null() || IsWindowVisible(tray_wnd) == 0 {
-        return None;
+        return TaskbarPlacement::TemporarilyHidden;
     }
     let mut tray_rc: RECT = zeroed();
     if GetWindowRect(tray_wnd, &mut tray_rc) == 0 {
-        return None;
+        return TaskbarPlacement::TemporarilyHidden;
     }
     let tray_w = tray_rc.right - tray_rc.left;
     let tray_h = tray_rc.bottom - tray_rc.top;
-    if tray_w < 200 || tray_h < 24 {
-        return None;
+    if tray_h > tray_w || tray_w < 200 {
+        return TaskbarPlacement::Unsupported;
+    }
+    if tray_h < 22 {
+        return TaskbarPlacement::TemporarilyHidden;
     }
 
     let monitor = MonitorFromWindow(tray_wnd, MONITOR_DEFAULTTOPRIMARY);
@@ -254,7 +308,7 @@ unsafe fn compute_taskbar_pill_rect(offset_x: i32) -> Option<(RECT, f32)> {
     if GetMonitorInfoW(monitor, &mut mi) != 0 {
         let mon = mi.rcMonitor;
         if tray_rc.top >= mon.bottom - 4 || tray_rc.bottom <= mon.top + 4 {
-            return None;
+            return TaskbarPlacement::TemporarilyHidden;
         }
     }
 
@@ -269,7 +323,7 @@ unsafe fn compute_taskbar_pill_rect(offset_x: i32) -> Option<(RECT, f32)> {
     let scale = dpi / 96.0;
 
     let tray_h_logical = tray_h as f32 / scale;
-    let pill_h_logical = LOGICAL_HEIGHT.min((tray_h_logical - 10.0).max(24.0));
+    let pill_h_logical = compute_pill_logical_height(tray_h_logical);
     let w_px = (LOGICAL_WIDTH * scale).round() as i32;
     let h_px = (pill_h_logical * scale).round() as i32;
     let gap_px = (LOGICAL_GAP_FROM_TRAY * scale).round() as i32;
@@ -291,13 +345,28 @@ unsafe fn compute_taskbar_pill_rect(offset_x: i32) -> Option<(RECT, f32)> {
         tray_rc.right - gap_px
     };
 
+    let effective_anchor = resolve_effective_anchor(anchor);
     let offset_px = (offset_x as f32 * scale).round() as i32;
-    let min_x = tray_rc.left + gap_px;
-    let max_x = (right_anchor - w_px).max(min_x);
-    let x = (right_anchor - w_px - offset_px).clamp(min_x, max_x);
+    let max_x = (right_anchor - w_px).max(tray_rc.left + gap_px);
+    let x = match effective_anchor {
+        CapsuleAnchor::TrayLeft => {
+            let min_x = tray_rc.left + gap_px;
+            (right_anchor - w_px - offset_px).clamp(min_x, max_x)
+        }
+        CapsuleAnchor::TaskbarLeft => {
+            let left_pad = if is_win11_widgets_enabled() {
+                LOGICAL_WIDGETS_SAFE_PAD
+            } else {
+                LOGICAL_LEFT_EDGE_PAD
+            };
+            let base_left = tray_rc.left + (left_pad * scale).round() as i32;
+            let min_x = base_left.min(max_x);
+            (base_left + offset_px).clamp(min_x, max_x)
+        }
+    };
     let y = tray_rc.top + (tray_h - h_px) / 2;
 
-    Some((
+    TaskbarPlacement::Ready(
         RECT {
             left: x,
             top: y,
@@ -305,7 +374,110 @@ unsafe fn compute_taskbar_pill_rect(offset_x: i32) -> Option<(RECT, f32)> {
             bottom: y + h_px,
         },
         scale,
-    ))
+    )
+}
+
+fn compute_pill_logical_height(tray_h_logical: f32) -> f32 {
+    (tray_h_logical * 0.72).clamp(20.0, LOGICAL_HEIGHT)
+}
+
+fn resolve_effective_anchor(requested: CapsuleAnchor) -> CapsuleAnchor {
+    if requested == CapsuleAnchor::TaskbarLeft && is_taskbar_left_aligned() {
+        CapsuleAnchor::TrayLeft
+    } else {
+        requested
+    }
+}
+
+fn is_taskbar_left_aligned() -> bool {
+    if windows_build_number() < 22000 {
+        return true;
+    }
+    read_explorer_advanced_dword("TaskbarAl") == Some(0)
+}
+
+fn is_win11_widgets_enabled() -> bool {
+    if windows_build_number() < 22000 {
+        return false;
+    }
+    read_explorer_advanced_dword("TaskbarDa").unwrap_or(1) != 0
+}
+
+fn windows_build_number() -> u32 {
+    static BUILD: OnceLock<u32> = OnceLock::new();
+    *BUILD.get_or_init(|| {
+        let subkey = to_wide("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion");
+        let name = to_wide("CurrentBuildNumber");
+        unsafe {
+            let mut key = null_mut();
+            if RegOpenKeyExW(
+                HKEY_LOCAL_MACHINE,
+                subkey.as_ptr(),
+                0,
+                KEY_QUERY_VALUE,
+                &mut key,
+            ) != ERROR_SUCCESS
+            {
+                return 22000;
+            }
+            let mut value_type = 0u32;
+            let mut buf = [0u16; 32];
+            let mut byte_len = (buf.len() * 2) as u32;
+            let status = RegQueryValueExW(
+                key,
+                name.as_ptr(),
+                null_mut(),
+                &mut value_type,
+                buf.as_mut_ptr() as *mut u8,
+                &mut byte_len,
+            );
+            RegCloseKey(key);
+            if status == ERROR_SUCCESS && value_type == REG_SZ {
+                let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+                String::from_utf16_lossy(&buf[..len])
+                    .trim()
+                    .parse::<u32>()
+                    .unwrap_or(22000)
+            } else {
+                22000
+            }
+        }
+    })
+}
+
+fn read_explorer_advanced_dword(value_name: &str) -> Option<u32> {
+    let subkey = to_wide("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced");
+    let name = to_wide(value_name);
+    unsafe {
+        let mut key = null_mut();
+        if RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            subkey.as_ptr(),
+            0,
+            KEY_QUERY_VALUE,
+            &mut key,
+        ) != ERROR_SUCCESS
+        {
+            return None;
+        }
+        let mut value_type = 0u32;
+        let mut data = 0u32;
+        let mut data_len = size_of::<u32>() as u32;
+        let status = RegQueryValueExW(
+            key,
+            name.as_ptr(),
+            null_mut(),
+            &mut value_type,
+            (&mut data as *mut u32) as *mut u8,
+            &mut data_len,
+        );
+        RegCloseKey(key);
+        if status == ERROR_SUCCESS && value_type == REG_DWORD {
+            Some(data)
+        } else {
+            None
+        }
+    }
 }
 
 unsafe fn render_layered_pill(
@@ -448,11 +620,43 @@ fn paint_pill(
         return;
     }
 
-    let (bar_h, row_gap, icon_sz, left_pad, right_pad) = match count {
-        1 => (6.5 * s, 0.0, 13.0 * s, 12.0 * s, 12.0 * s),
-        2 => (5.0 * s, 6.2 * s, 10.2 * s, 11.5 * s, 11.5 * s),
-        3 => (4.0 * s, 3.3 * s, 8.2 * s, 11.0 * s, 11.0 * s),
-        _ => (3.2 * s, 2.5 * s, 0.0, 12.0 * s, 12.0 * s),
+    let h_ratio = ((height / s) / LOGICAL_HEIGHT).clamp(0.58, 1.0);
+    let (raw_bar_h, raw_gap, raw_icon_sz, left_pad, right_pad) = match count {
+        1 => (
+            6.5 * h_ratio * s,
+            0.0,
+            13.0 * h_ratio * s,
+            12.0 * s,
+            12.0 * s,
+        ),
+        2 => (
+            5.0 * h_ratio * s,
+            6.2 * h_ratio * s,
+            10.2 * h_ratio * s,
+            11.5 * s,
+            11.5 * s,
+        ),
+        3 => (
+            4.0 * h_ratio * s,
+            3.3 * h_ratio * s,
+            8.2 * h_ratio * s,
+            11.0 * s,
+            11.0 * s,
+        ),
+        _ => (
+            3.2 * h_ratio * s,
+            2.5 * h_ratio * s,
+            0.0,
+            12.0 * s,
+            12.0 * s,
+        ),
+    };
+    let bar_h = raw_bar_h.max(2.6);
+    let row_gap = raw_gap.max(if count > 1 { 2.0 } else { 0.0 });
+    let icon_sz = if raw_icon_sz >= 12.0 {
+        raw_icon_sz
+    } else {
+        0.0
     };
 
     let total_stack_h = count as f32 * bar_h + (count.saturating_sub(1)) as f32 * row_gap;
@@ -558,14 +762,18 @@ unsafe extern "system" fn pill_wndproc(
             if state.dragging {
                 let mut pt: POINT = zeroed();
                 if GetCursorPos(&mut pt) != 0 {
-                    let delta_px = state.drag_start_cursor_x - pt.x;
+                    let effective = resolve_effective_anchor(state.anchor);
+                    let delta_px = match effective {
+                        CapsuleAnchor::TrayLeft => state.drag_start_cursor_x - pt.x,
+                        CapsuleAnchor::TaskbarLeft => pt.x - state.drag_start_cursor_x,
+                    };
                     if delta_px.abs() >= (6.0 * state.last_scale) as i32 {
                         state.did_drag = true;
                     }
                     if state.did_drag {
                         let delta_logical = (delta_px as f32 / state.last_scale).round() as i32;
                         state.offset_x = (state.drag_start_offset_x + delta_logical).clamp(0, 1200);
-                        sync_pill_inner(hwnd, state, false);
+                        let _ = sync_pill_inner(hwnd, state, false);
                     }
                 }
             }
@@ -627,4 +835,17 @@ fn to_wide(text: &str) -> Vec<u16> {
         .encode_wide()
         .chain(std::iter::once(0))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pill_height_scales_cleanly_across_taskbar_heights() {
+        assert!((compute_pill_logical_height(48.0) - 34.0).abs() < 0.01);
+        assert!((compute_pill_logical_height(40.0) - 28.8).abs() < 0.05);
+        assert!((compute_pill_logical_height(30.0) - 21.6).abs() < 0.05);
+        assert!((compute_pill_logical_height(24.0) - 20.0).abs() < 0.01);
+    }
 }

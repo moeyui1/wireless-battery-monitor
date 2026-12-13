@@ -86,6 +86,7 @@ struct FlyoutState {
     owner_hwnd: HWND,
     view: FlyoutViewModel,
     palette: Palette,
+    acrylic_active: bool,
     hover: HoverTarget,
     tracking_mouse: bool,
     refresh_rect: HitRect,
@@ -140,12 +141,13 @@ impl FlyoutWindow {
             }
 
             let palette = Palette::for_system_shell();
-            apply_dwm_style(hwnd, &palette);
+            let acrylic_active = apply_dwm_style(hwnd, &palette);
 
             let mut state = Box::new(FlyoutState {
                 owner_hwnd,
                 view: initial,
                 palette,
+                acrylic_active,
                 hover: HoverTarget::None,
                 tracking_mouse: false,
                 refresh_rect: HitRect::default(),
@@ -192,7 +194,7 @@ impl FlyoutWindow {
     pub fn refresh_theme(&mut self) {
         self.state.palette = Palette::for_system_shell();
         unsafe {
-            apply_dwm_style(self.hwnd, &self.state.palette);
+            self.state.acrylic_active = apply_dwm_style(self.hwnd, &self.state.palette);
             if self.is_visible() {
                 InvalidateRect(self.hwnd, null(), 0);
             }
@@ -203,7 +205,7 @@ impl FlyoutWindow {
         self.state.palette = Palette::for_system_shell();
         self.state.hover = HoverTarget::None;
         unsafe {
-            apply_dwm_style(self.hwnd, &self.state.palette);
+            self.state.acrylic_active = apply_dwm_style(self.hwnd, &self.state.palette);
             let dpi_before = GetDpiForWindow(self.hwnd);
             let (w_px, h_px, x, y) = self.compute_geometry(anchor);
             SetWindowPos(self.hwnd, HWND_TOPMOST, x, y, w_px, h_px, SWP_NOACTIVATE);
@@ -323,15 +325,7 @@ fn compute_logical_height(device_count: usize, has_update: bool) -> f32 {
     HEADER_H + PAD_TOP_LIST + list_h + update_h + PAD_BOT_LIST + FOOTER_H
 }
 
-unsafe fn apply_dwm_style(hwnd: HWND, palette: &Palette) {
-    let margins = MARGINS {
-        cxLeftWidth: -1,
-        cxRightWidth: -1,
-        cyTopHeight: -1,
-        cyBottomHeight: -1,
-    };
-    let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
-
+unsafe fn apply_dwm_style(hwnd: HWND, palette: &Palette) -> bool {
     let no_caption = DWMWA_COLOR_NONE;
     DwmSetWindowAttribute(
         hwnd,
@@ -358,12 +352,30 @@ unsafe fn apply_dwm_style(hwnd: HWND, palette: &Palette) {
     } else {
         DWMSBT_NONE
     };
-    DwmSetWindowAttribute(
+    let hr = DwmSetWindowAttribute(
         hwnd,
         DWMWA_SYSTEMBACKDROP_TYPE as u32,
         (&backdrop as *const i32) as *const _,
         size_of::<i32>() as u32,
     );
+    let acrylic_ok = palette.transparency && hr == 0;
+    let margins = if acrylic_ok {
+        MARGINS {
+            cxLeftWidth: -1,
+            cxRightWidth: -1,
+            cyTopHeight: -1,
+            cyBottomHeight: -1,
+        }
+    } else {
+        MARGINS {
+            cxLeftWidth: 0,
+            cxRightWidth: 0,
+            cyTopHeight: 0,
+            cyBottomHeight: 0,
+        }
+    };
+    let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+    acrylic_ok
 }
 
 unsafe extern "system" fn flyout_wndproc(
@@ -528,7 +540,7 @@ fn hit_test(state: &FlyoutState, px: f32, py: f32) -> HoverTarget {
 fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f32, s: f32) {
     let p = state.palette;
     let lang = state.view.lang;
-    if p.transparency {
+    if state.acrylic_active {
         canvas.clear(p.acrylic_tint);
     } else {
         canvas.clear(p.opaque_fallback_bg);

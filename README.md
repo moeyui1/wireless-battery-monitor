@@ -20,7 +20,7 @@ A lightweight, zero-runtime-dependency Windows 10/11 battery monitor for **2.4G 
 ## Features
 
 - **Two Display Modes + Native Win11 Acrylic Flyout**:
-  - **Taskbar Capsule (Default)**: A clean translucent pill anchored beside the system tray displaying stacked horizontal battery bars (with mini device icons), draggable horizontally along the taskbar and auto-hiding in fullscreen apps/games.
+  - **Taskbar Capsule (Default)**: A clean translucent pill displaying stacked horizontal battery bars (with mini device icons), supporting **Left of Tray** and **Taskbar Left** presets plus free horizontal dragging, adaptive sizing across DPI/taskbar heights, auto-hide taskbar tracking, fullscreen hiding, and automatic tray fallback on vertical taskbars.
   - **System Tray Icon**: Switch anytime via right-click → **Display Mode** to a single compact multi-bar tray icon with hover summary.
   - Left-clicking either opens a frosted Win11 Acrylic (`DWMSBT_TRANSIENTWINDOW`) flyout synced live with your Windows shell theme and accent palette.
 - **Bilingual UI (English / 简体中文)**: Automatically follows your Windows UI language and can be switched live anytime from the tray menu (`Auto / English / 简体中文`).

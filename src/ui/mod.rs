@@ -5,7 +5,7 @@ mod theme;
 mod tray;
 
 use crate::autostart;
-use crate::config::{AppConfig, DisplayMode};
+use crate::config::{AppConfig, CapsuleAnchor, DisplayMode};
 use crate::i18n::{Lang, LanguagePref};
 use crate::model::DeviceSnapshot;
 use crate::monitor::{AlertEvent, MonitorEngine};
@@ -16,7 +16,10 @@ use flyout::{
     WM_APP_FLYOUT_HIDDEN, WM_APP_FLYOUT_REFRESH, WM_APP_FLYOUT_TOGGLE_AUTOSTART,
 };
 use gdiplus::GdiPlusSession;
-use pill::{TaskbarPillWindow, WM_APP_PILL_CLICK, WM_APP_PILL_OFFSET_CHANGED, WM_APP_PILL_RCLICK};
+use pill::{
+    PillStatus, TaskbarPillWindow, WM_APP_PILL_CLICK, WM_APP_PILL_OFFSET_CHANGED,
+    WM_APP_PILL_RCLICK,
+};
 use std::ffi::OsStr;
 use std::mem::{size_of, zeroed};
 use std::os::windows::ffi::OsStrExt;
@@ -27,9 +30,10 @@ use std::thread;
 use std::time::Instant;
 use tray::{
     TrayIcon, CMD_CHECK_OR_APPLY_UPDATE, CMD_EXIT, CMD_INTERVAL_120, CMD_INTERVAL_300,
-    CMD_INTERVAL_60, CMD_INTERVAL_600, CMD_LANG_AUTO, CMD_LANG_EN, CMD_LANG_ZH, CMD_MODE_CAPSULE,
-    CMD_MODE_TRAY, CMD_OPEN_FLYOUT, CMD_REFRESH_NOW, CMD_RELOAD_CONFIG, CMD_TOGGLE_AUTOSTART,
-    CMD_TOGGLE_AUTO_UPDATE, CMD_TOGGLE_BLUETOOTH, CMD_TOGGLE_NOTIFY, CMD_TOGGLE_PAUSE_FULLSCREEN,
+    CMD_INTERVAL_60, CMD_INTERVAL_600, CMD_LANG_AUTO, CMD_LANG_EN, CMD_LANG_ZH,
+    CMD_MODE_CAPSULE_LEFT, CMD_MODE_CAPSULE_TRAY, CMD_MODE_TRAY, CMD_OPEN_FLYOUT, CMD_REFRESH_NOW,
+    CMD_RELOAD_CONFIG, CMD_RESET_PILL_POS, CMD_TOGGLE_AUTOSTART, CMD_TOGGLE_AUTO_UPDATE,
+    CMD_TOGGLE_BLUETOOTH, CMD_TOGGLE_NOTIFY, CMD_TOGGLE_PAUSE_FULLSCREEN,
 };
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM,
@@ -49,11 +53,12 @@ use windows_sys::Win32::UI::Shell::{
     QUNS_RUNNING_D3D_FULL_SCREEN,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-    GetWindowLongPtrW, KillTimer, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW,
-    RegisterWindowMessageW, SetTimer, SetWindowLongPtrW, TranslateMessage, EVENT_SYSTEM_FOREGROUND,
-    GWLP_USERDATA, HWND_BROADCAST, IDYES, MB_ICONINFORMATION, MB_SETFOREGROUND, MB_TOPMOST,
-    MB_YESNO, MSG, WINEVENT_OUTOFCONTEXT, WM_CONTEXTMENU, WM_DESTROY, WM_DEVICECHANGE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowW, GetMessageW,
+    GetWindowLongPtrW, GetWindowThreadProcessId, KillTimer, MessageBoxW, PostMessageW,
+    PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetTimer, SetWindowLongPtrW,
+    TranslateMessage, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, GWLP_USERDATA,
+    HWND_BROADCAST, IDYES, MB_ICONINFORMATION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MSG,
+    OBJID_WINDOW, WINEVENT_OUTOFCONTEXT, WM_CONTEXTMENU, WM_DESTROY, WM_DEVICECHANGE,
     WM_DISPLAYCHANGE, WM_LBUTTONUP, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW,
     WS_OVERLAPPED,
 };
@@ -63,12 +68,14 @@ const WM_APP_POLL_DONE: u32 = 0x8000 + 2;
 const WM_APP_UPDATE_CHECK_DONE: u32 = 0x8000 + 3;
 const WM_APP_UPDATE_APPLY_DONE: u32 = 0x8000 + 4;
 const WM_APP_FOREGROUND_CHANGED: u32 = 0x8000 + 5;
+const WM_APP_TASKBAR_MOVED: u32 = 0x8000 + 6;
 
 static CONTROLLER_HWND_GLOBAL: AtomicUsize = AtomicUsize::new(0);
 
 const TIMER_POLL_ID: usize = 1;
 const TIMER_DEVICE_DEBOUNCE_ID: usize = 2;
 const TIMER_TEMP_TRAY_ID: usize = 3;
+const TIMER_PILL_SYNC_ID: usize = 4;
 const DBT_DEVNODES_CHANGED: usize = 0x0007;
 const WM_DWMCOLORIZATIONCOLORCHANGED: u32 = 0x0320;
 
@@ -96,6 +103,8 @@ struct AppController {
     tray: TrayIcon,
     flyout: FlyoutWindow,
     pill: TaskbarPillWindow,
+    taskbar_loc_hook: HWINEVENTHOOK,
+    tray_fallback_active: bool,
     config: AppConfig,
     shared: Arc<Mutex<SharedPollResult>>,
     worker_tx: mpsc::Sender<WorkerCmd>,
@@ -124,22 +133,65 @@ impl AppController {
         }
     }
 
-    fn set_display_mode(&mut self, mode: DisplayMode) {
-        if self.config.display_mode == mode {
+    fn wants_tray_icon(&self) -> bool {
+        self.config.display_mode == DisplayMode::TrayIcon || self.tray_fallback_active
+    }
+
+    fn reconcile_pill_status(&mut self, status: PillStatus) {
+        if self.config.display_mode != DisplayMode::Capsule {
+            self.tray_fallback_active = false;
             return;
         }
-        self.config.display_mode = mode;
-        let _ = self.config.save();
-        match mode {
-            DisplayMode::Capsule => {
-                self.tray.remove();
-                self.pill.set_enabled(true);
-            }
-            DisplayMode::TrayIcon => {
-                self.pill.set_enabled(false);
+        let need_fallback = status == PillStatus::UnsupportedTaskbar;
+        if need_fallback != self.tray_fallback_active {
+            self.tray_fallback_active = need_fallback;
+            if need_fallback {
                 let dpi = unsafe { GetDpiForSystem().max(96) };
                 self.tray.add_or_update(&self.snapshots, dpi, self.lang());
+            } else {
+                self.tray.remove();
             }
+        }
+    }
+
+    fn set_capsule_mode(&mut self, anchor: CapsuleAnchor) {
+        let anchor_changed = self.config.capsule_anchor != anchor;
+        self.config.display_mode = DisplayMode::Capsule;
+        self.config.capsule_anchor = anchor;
+        if anchor_changed {
+            self.config.pill_offset_x = 0;
+        }
+        let _ = self.config.save();
+        self.tray_fallback_active = false;
+        self.tray.remove();
+        let _ = self.pill.set_anchor(anchor, anchor_changed);
+        let status = self.pill.set_enabled(true);
+        self.reconcile_pill_status(status);
+    }
+
+    fn set_tray_mode(&mut self) {
+        self.config.display_mode = DisplayMode::TrayIcon;
+        self.tray_fallback_active = false;
+        let _ = self.config.save();
+        let _ = self.pill.set_enabled(false);
+        let dpi = unsafe { GetDpiForSystem().max(96) };
+        self.tray.add_or_update(&self.snapshots, dpi, self.lang());
+    }
+
+    fn reset_capsule_position(&mut self) {
+        self.config.pill_offset_x = 0;
+        let _ = self.config.save();
+        let status = self.pill.reset_offset();
+        self.reconcile_pill_status(status);
+    }
+
+    fn reattach_taskbar_hook(&mut self) {
+        unsafe {
+            if !self.taskbar_loc_hook.is_null() {
+                UnhookWinEvent(self.taskbar_loc_hook);
+                self.taskbar_loc_hook = null_mut();
+            }
+            self.taskbar_loc_hook = install_taskbar_location_hook();
         }
     }
 
@@ -211,7 +263,7 @@ impl AppController {
     fn set_language(&mut self, pref: LanguagePref) {
         self.config.language = pref;
         let _ = self.config.save();
-        if self.config.display_mode == DisplayMode::TrayIcon {
+        if self.wants_tray_icon() {
             let dpi = unsafe { GetDpiForSystem().max(96) };
             self.tray.add_or_update(&self.snapshots, dpi, self.lang());
         }
@@ -432,8 +484,10 @@ impl AppController {
             CMD_LANG_AUTO => self.set_language(LanguagePref::Auto),
             CMD_LANG_EN => self.set_language(LanguagePref::En),
             CMD_LANG_ZH => self.set_language(LanguagePref::Zh),
-            CMD_MODE_CAPSULE => self.set_display_mode(DisplayMode::Capsule),
-            CMD_MODE_TRAY => self.set_display_mode(DisplayMode::TrayIcon),
+            CMD_MODE_CAPSULE_TRAY => self.set_capsule_mode(CapsuleAnchor::TrayLeft),
+            CMD_MODE_CAPSULE_LEFT => self.set_capsule_mode(CapsuleAnchor::TaskbarLeft),
+            CMD_MODE_TRAY => self.set_tray_mode(),
+            CMD_RESET_PILL_POS => self.reset_capsule_position(),
             CMD_TOGGLE_BLUETOOTH => {
                 self.config.monitor_bluetooth = !self.config.monitor_bluetooth;
                 let _ = self.config.save();
@@ -472,10 +526,11 @@ impl AppController {
 
         let dpi = unsafe { GetDpiForSystem().max(96) };
         let lang = self.lang();
-        if self.config.display_mode == DisplayMode::TrayIcon {
+        let pill_status = self.pill.update_snapshots(self.snapshots.clone());
+        self.reconcile_pill_status(pill_status);
+        if self.wants_tray_icon() {
             self.tray.add_or_update(&self.snapshots, dpi, lang);
         }
-        self.pill.update_snapshots(self.snapshots.clone());
         self.flyout.update(self.build_view_model());
 
         if self.config.low_battery_notify {
@@ -623,6 +678,7 @@ pub fn run_tray_app(debug: bool) -> Result<(), String> {
     let pill = TaskbarPillWindow::create(
         hwnd,
         config.display_mode == DisplayMode::Capsule,
+        config.capsule_anchor,
         config.pill_offset_x,
     )?;
     let mut tray = TrayIcon::new(hwnd, WM_APP_TRAY);
@@ -637,6 +693,8 @@ pub fn run_tray_app(debug: bool) -> Result<(), String> {
         tray,
         flyout,
         pill,
+        taskbar_loc_hook: null_mut(),
+        tray_fallback_active: false,
         config,
         shared,
         worker_tx: worker_tx.clone(),
@@ -672,6 +730,7 @@ pub fn run_tray_app(debug: bool) -> Result<(), String> {
             WINEVENT_OUTOFCONTEXT,
         )
     };
+    controller.reattach_taskbar_hook();
 
     controller.trigger_poll(true);
 
@@ -683,6 +742,10 @@ pub fn run_tray_app(debug: bool) -> Result<(), String> {
         }
         if !fg_hook.is_null() {
             UnhookWinEvent(fg_hook);
+        }
+        if !controller.taskbar_loc_hook.is_null() {
+            UnhookWinEvent(controller.taskbar_loc_hook);
+            controller.taskbar_loc_hook = null_mut();
         }
         CONTROLLER_HWND_GLOBAL.store(0, Ordering::Relaxed);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
@@ -711,6 +774,45 @@ unsafe extern "system" fn foreground_event_proc(
     }
 }
 
+unsafe fn install_taskbar_location_hook() -> HWINEVENTHOOK {
+    let tray_wnd = FindWindowW(to_wide("Shell_TrayWnd").as_ptr(), null());
+    if tray_wnd.is_null() {
+        return null_mut();
+    }
+    let mut pid = 0u32;
+    let tid = GetWindowThreadProcessId(tray_wnd, &mut pid);
+    if pid == 0 || tid == 0 {
+        return null_mut();
+    }
+    SetWinEventHook(
+        EVENT_OBJECT_LOCATIONCHANGE,
+        EVENT_OBJECT_LOCATIONCHANGE,
+        null_mut(),
+        Some(taskbar_location_event_proc),
+        pid,
+        tid,
+        WINEVENT_OUTOFCONTEXT,
+    )
+}
+
+unsafe extern "system" fn taskbar_location_event_proc(
+    _hook: HWINEVENTHOOK,
+    _event: u32,
+    _hwnd: HWND,
+    id_object: i32,
+    _id_child: i32,
+    _id_event_thread: u32,
+    _time: u32,
+) {
+    if id_object != OBJID_WINDOW {
+        return;
+    }
+    let target = CONTROLLER_HWND_GLOBAL.load(Ordering::Relaxed);
+    if target != 0 {
+        PostMessageW(target as HWND, WM_APP_TASKBAR_MOVED, 0, 0);
+    }
+}
+
 unsafe extern "system" fn controller_wndproc(
     hwnd: HWND,
     msg: u32,
@@ -721,6 +823,7 @@ unsafe extern "system" fn controller_wndproc(
         KillTimer(hwnd, TIMER_POLL_ID);
         KillTimer(hwnd, TIMER_DEVICE_DEBOUNCE_ID);
         KillTimer(hwnd, TIMER_TEMP_TRAY_ID);
+        KillTimer(hwnd, TIMER_PILL_SYNC_ID);
         PostQuitMessage(0);
         return 0;
     }
@@ -732,11 +835,13 @@ unsafe extern "system" fn controller_wndproc(
     let ctrl = &mut *ctrl_ptr;
 
     if msg == ctrl.msg_taskbar_created {
-        if ctrl.config.display_mode == DisplayMode::TrayIcon {
+        ctrl.reattach_taskbar_hook();
+        let status = ctrl.pill.sync(true);
+        ctrl.reconcile_pill_status(status);
+        if ctrl.wants_tray_icon() {
             let dpi = GetDpiForSystem().max(96);
             ctrl.tray.recreate(&ctrl.snapshots, dpi, ctrl.lang());
         }
-        ctrl.pill.sync(true);
         return 0;
     }
     if msg == ctrl.msg_activate {
@@ -769,7 +874,12 @@ unsafe extern "system" fn controller_wndproc(
             0
         }
         WM_APP_FOREGROUND_CHANGED => {
-            ctrl.pill.sync(false);
+            let status = ctrl.pill.sync(false);
+            ctrl.reconcile_pill_status(status);
+            0
+        }
+        WM_APP_TASKBAR_MOVED => {
+            SetTimer(hwnd, TIMER_PILL_SYNC_ID, 80, None);
             0
         }
         WM_APP_POLL_DONE => {
@@ -806,7 +916,8 @@ unsafe extern "system" fn controller_wndproc(
         }
         WM_TIMER => {
             if wparam == TIMER_POLL_ID {
-                ctrl.pill.sync(false);
+                let status = ctrl.pill.sync(false);
+                ctrl.reconcile_pill_status(status);
                 if should_pause_scheduled_poll(ctrl.config.pause_on_fullscreen) {
                     ctrl.missed_poll_while_paused = true;
                 } else {
@@ -823,6 +934,10 @@ unsafe extern "system" fn controller_wndproc(
             } else if wparam == TIMER_TEMP_TRAY_ID {
                 KillTimer(hwnd, TIMER_TEMP_TRAY_ID);
                 ctrl.tray.cleanup_ephemeral();
+            } else if wparam == TIMER_PILL_SYNC_ID {
+                KillTimer(hwnd, TIMER_PILL_SYNC_ID);
+                let status = ctrl.pill.sync(false);
+                ctrl.reconcile_pill_status(status);
             }
             0
         }
@@ -833,11 +948,12 @@ unsafe extern "system" fn controller_wndproc(
             0
         }
         WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED | WM_DISPLAYCHANGE => {
-            if ctrl.config.display_mode == DisplayMode::TrayIcon {
+            let status = ctrl.pill.sync(true);
+            ctrl.reconcile_pill_status(status);
+            if ctrl.wants_tray_icon() {
                 let dpi = GetDpiForSystem().max(96);
                 ctrl.tray.add_or_update(&ctrl.snapshots, dpi, ctrl.lang());
             }
-            ctrl.pill.sync(true);
             ctrl.flyout.refresh_theme();
             0
         }
