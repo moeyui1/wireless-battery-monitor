@@ -1,0 +1,48 @@
+name: Device Support Request / 新设备适配申请
+description: Request support for a 2.4G wireless mouse, keyboard, headset, or gamepad / 提交新的 2.4G 外设适配需求
+title: "[Device] "
+labels: ["device-support"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping expand device support! Please run `wireless-battery-monitor.exe --scan` first so we have the exact HID descriptors.
+        感谢帮助扩展设备支持！请先运行 `.\wireless-battery-monitor.exe --scan | Out-Host` 并粘贴输出。
+  - type: input
+    id: model
+    attributes:
+      label: Brand & Model / 品牌与型号
+      placeholder: "e.g. Logitech G Pro X Superlight 2 / 迈从 G87 V3"
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Device Type / 设备类型
+      options:
+        - Mouse / 鼠标
+        - Keyboard / 键盘
+        - Headset / 耳机
+        - Gamepad / 手柄
+        - Other / 其他
+    validations:
+      required: true
+  - type: textarea
+    id: scan
+    attributes:
+      label: Output of `--scan` / `--scan` 扫描输出
+      description: "Run `.\\wireless-battery-monitor.exe --scan | Out-Host` with the 2.4G receiver plugged in."
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: protocol
+    attributes:
+      label: Official driver or known protocol references (optional) / 官方驱动或已知协议参考（可选）
+      placeholder: "Link to web driver, OpenRazer, or captured HID packets if known"
+  - type: checkboxes
+    id: testing
+    attributes:
+      label: Testing / 真机测试配合
+      options:
+        - label: I own this hardware and can test a `devices.local.toml` or test build / 我有真机，可以配合测试

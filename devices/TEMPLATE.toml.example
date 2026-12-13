@@ -1,0 +1,66 @@
+# Copy this file to `devices.local.toml` next to `wireless-battery-monitor.exe`
+# (or to `%APPDATA%\wireless-battery-monitor\devices.toml`) to test a new device
+# without recompiling.
+#
+# Validate your file with:
+#   .\wireless-battery-monitor.exe --validate | Out-Host
+# Test live reading with:
+#   .\wireless-battery-monitor.exe --once --debug | Out-Host
+#
+# To contribute a new brand to the repository, save it as `devices/<brand>.toml`.
+# `build.rs` automatically discovers and embeds every `devices/*.toml` file.
+
+# ---------------------------------------------------------------------------
+# Example 1: Reuse an existing protocol family (razer90 / mchose_qhw / logitech_hidpp)
+# ---------------------------------------------------------------------------
+# [[devices]]
+# id = "razer-my-mouse-wireless"
+# name = "Razer My Mouse"
+# kind = "mouse"               # mouse | keyboard | headset | gamepad | other
+# vendor_id = 0x1532
+# product_id = 0x00XX
+# usage_page = 0x0001
+# usage = 0x0002
+# feature_len = 91
+# protocol = "razer90"
+#
+# [devices.params]
+# transaction_id = 0x1F
+
+# ---------------------------------------------------------------------------
+# Example 2: Zero-code custom request/reply 2.4G HID device (`generic_frame`)
+# ---------------------------------------------------------------------------
+# [[devices]]
+# id = "mybrand-mymodel-24g"
+# name = "MyBrand MyModel"
+# kind = "keyboard"
+# vendor_id = 0x1234
+# product_id = 0x5678
+# product_contains = "MyModel" # optional case-insensitive substring match
+# usage_page = 0xFF02
+# usage = 0x0002
+# input_len = 20
+# output_len = 20
+# protocol = "generic_frame"
+#
+# [devices.params]
+# mode = "output_input"        # "output_input" (default) or "feature"
+# report_len = 20
+# request_hex = "13 4A 01 00 00"
+# request_checksum = "sum8"    # optional: "sum8" or "xor8"
+# request_checksum_start = 0
+# request_checksum_end = 19
+# request_checksum_offset = 19
+# reply_prefix_hex = "13 4A"
+# reply_match_offset = 0
+# reply_checksum = "sum8"      # optional: "sum8" or "xor8"
+# reply_checksum_start = 0
+# reply_checksum_end = 19
+# reply_checksum_offset = 19
+# battery_offset = 5
+# battery_max = 100            # use 255 if raw battery byte is scaled 0..255
+# status_offset = 6            # optional
+# charging_values = [0x10]
+# full_values = [0x11]
+# discharging_values = [0x01]
+# sleeping_values = [0x00]

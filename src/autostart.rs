@@ -9,7 +9,7 @@ mod imp {
     };
 
     const RUN_SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-    const VALUE_NAME: &str = "HidBat";
+    const VALUE_NAME: &str = "WirelessBatteryMonitor";
 
     fn to_wide(value: &str) -> Vec<u16> {
         OsStr::new(value)

@@ -245,7 +245,11 @@ fn merge_specs(
 fn external_catalog_paths() -> Vec<PathBuf> {
     let mut paths = Vec::new();
     if let Ok(appdata) = std::env::var("APPDATA") {
-        paths.push(Path::new(&appdata).join("hidbat").join("devices.toml"));
+        paths.push(
+            Path::new(&appdata)
+                .join("wireless-battery-monitor")
+                .join("devices.toml"),
+        );
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {

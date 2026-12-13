@@ -1,0 +1,51 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Run checks and tests
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test --verbose
+          cargo run -- --validate
+      - name: Build release binary
+        run: cargo build --release --verbose
+      - name: Package zip and SHA256
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $stage = "release-stage"
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          Copy-Item "target\release\wireless-battery-monitor.exe" "$stage\"
+          Copy-Item "README.md", "README.zh-CN.md", "LICENSE" "$stage\"
+          Copy-Item "devices\TEMPLATE.toml.example" "$stage\"
+          $zip = "wireless-battery-monitor-$tag-windows-x86_64.zip"
+          Compress-Archive -Path "$stage\*" -DestinationPath $zip -Force
+          $exeHash = (Get-FileHash "target\release\wireless-battery-monitor.exe" -Algorithm SHA256).Hash
+          $zipHash = (Get-FileHash $zip -Algorithm SHA256).Hash
+          @(
+            "$exeHash  wireless-battery-monitor.exe"
+            "$zipHash  $zip"
+          ) | Set-Content -Path "SHA256SUMS.txt" -Encoding ascii
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            target/release/wireless-battery-monitor.exe
+            wireless-battery-monitor-${{ github.ref_name }}-windows-x86_64.zip
+            SHA256SUMS.txt

@@ -1,3 +1,4 @@
+use crate::bluetooth::read_connected_bluetooth_devices;
 use crate::hid::win32::{enumerate_hid, DeviceMutexGuard, Win32HidTransport};
 use crate::model::{now_epoch_secs, BatteryReading, ChargeState, DeviceSnapshot, ReadStatus};
 use crate::protocols::driver_for;
@@ -33,11 +34,16 @@ impl MonitorEngine {
         self.cached_matches = None;
     }
 
-    pub fn poll_all(&mut self, debug: bool) -> Vec<DeviceSnapshot> {
-        self.poll_with_rescan(debug, true)
+    pub fn poll_all(&mut self, debug: bool, include_bluetooth: bool) -> Vec<DeviceSnapshot> {
+        self.poll_with_options(debug, true, include_bluetooth)
     }
 
-    pub fn poll_with_rescan(&mut self, debug: bool, force_rescan: bool) -> Vec<DeviceSnapshot> {
+    pub fn poll_with_options(
+        &mut self,
+        debug: bool,
+        force_rescan: bool,
+        include_bluetooth: bool,
+    ) -> Vec<DeviceSnapshot> {
         let mut did_rescan = false;
         if force_rescan || self.cached_matches.as_ref().is_none_or(Vec::is_empty) {
             let interfaces = enumerate_hid();
@@ -88,7 +94,16 @@ impl MonitorEngine {
 
         if had_transport_open_error && !did_rescan {
             self.cached_matches = None;
-            return self.poll_with_rescan(debug, true);
+            return self.poll_with_options(debug, true, include_bluetooth);
+        }
+
+        if include_bluetooth {
+            for bt_snap in read_connected_bluetooth_devices(debug) {
+                if let Some(pct) = bt_snap.reading.percent {
+                    self.last_good.insert(bt_snap.id.clone(), (pct, now));
+                }
+                snapshots.push(bt_snap);
+            }
         }
 
         snapshots

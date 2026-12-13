@@ -94,7 +94,7 @@ pub struct FlyoutWindow {
 
 impl FlyoutWindow {
     pub fn create(owner_hwnd: HWND, initial: FlyoutViewModel) -> Result<Self, String> {
-        let class_name = to_wide("HidBatFlyoutWindow");
+        let class_name = to_wide("WbmFlyoutWindow");
         unsafe {
             let hinstance = GetModuleHandleW(null());
             let wc = WNDCLASSEXW {
@@ -116,7 +116,7 @@ impl FlyoutWindow {
             let hwnd = CreateWindowExW(
                 WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
                 class_name.as_ptr(),
-                to_wide("HidBat").as_ptr(),
+                to_wide("Wireless Battery Monitor").as_ptr(),
                 WS_POPUP,
                 0,
                 0,
@@ -581,7 +581,7 @@ fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f3
             p.card_border,
         );
         canvas.draw_text(
-            "未检测到已适配的 2.4G 外设",
+            "未检测到已适配的无线外设",
             BoxRect::new(
                 pad_x + 14.0 * s,
                 cursor_y + 18.0 * s,
@@ -594,7 +594,7 @@ fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f3
             p.text_primary,
         );
         canvas.draw_text(
-            "可运行 hidbat --scan 查看本机 HID 并在 devices.local.toml 中添加",
+            "可运行 --scan 查看本机 HID 并在 devices.local.toml 中添加",
             BoxRect::new(
                 pad_x + 14.0 * s,
                 cursor_y + 44.0 * s,

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod autostart;
+mod bluetooth;
 mod config;
 mod hid;
 mod model;
@@ -33,6 +34,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let debug = args.iter().any(|arg| arg == "--debug");
     let json = args.iter().any(|arg| arg == "--json");
+    let include_bt = !args.iter().any(|arg| arg == "--no-bluetooth");
     let cli_mode = args.iter().any(|arg| {
         matches!(
             arg.as_str(),
@@ -51,7 +53,7 @@ fn main() {
     }
 
     if args.iter().any(|arg| arg == "--version" || arg == "-V") {
-        println!("hidbat {}", env!("CARGO_PKG_VERSION"));
+        println!("wireless-battery-monitor {}", env!("CARGO_PKG_VERSION"));
         return;
     }
 
@@ -66,30 +68,31 @@ fn main() {
     }
 
     if args.iter().any(|arg| arg == "--once") {
-        run_once(json, debug);
+        run_once(json, debug, include_bt);
         return;
     }
 
     #[cfg(windows)]
     if let Err(err) = ui::run_tray_app(debug) {
         attach_parent_console_if_needed();
-        eprintln!("hidbat failed: {err}");
+        eprintln!("wireless-battery-monitor failed: {err}");
         std::process::exit(1);
     }
 }
 
 fn print_help() {
-    println!("hidbat - Lightweight Windows 2.4G / HID wireless peripheral battery monitor");
+    println!("wireless-battery-monitor - Lightweight Windows 2.4G HID & Bluetooth battery monitor");
     println!();
     println!("Usage:");
-    println!("  hidbat                Start tray monitor with Win11 flyout");
-    println!("  hidbat --once         Read matched devices once and print");
-    println!("  hidbat --once --json  Read matched devices once as JSON");
     println!(
-        "  hidbat --scan         Enumerate all HID interfaces (read-only, for adding devices)"
+        "  wireless-battery-monitor                Start tray monitor with Win11 Acrylic flyout"
     );
-    println!("  hidbat --validate     Validate built-in and local device TOML catalogs");
-    println!("  hidbat --debug        Print raw TX/RX frames to stderr");
+    println!("  wireless-battery-monitor --once         Read matched devices once and print");
+    println!("  wireless-battery-monitor --once --json  Read matched devices once as JSON");
+    println!("  wireless-battery-monitor --no-bluetooth Skip Windows Bluetooth devices in --once");
+    println!("  wireless-battery-monitor --scan         Enumerate all HID interfaces (read-only)");
+    println!("  wireless-battery-monitor --validate     Validate built-in & local device catalogs");
+    println!("  wireless-battery-monitor --debug        Print raw TX/RX frames to stderr");
 }
 
 fn run_validate() {
@@ -145,7 +148,7 @@ fn run_scan(as_json: bool) {
     }
 }
 
-fn run_once(as_json: bool, debug: bool) {
+fn run_once(as_json: bool, debug: bool, include_bluetooth: bool) {
     let registry = match DeviceRegistry::load_default() {
         Ok(reg) => reg,
         Err(err) => {
@@ -154,7 +157,7 @@ fn run_once(as_json: bool, debug: bool) {
         }
     };
     let mut engine = MonitorEngine::new(registry);
-    let snapshots = engine.poll_all(debug);
+    let snapshots = engine.poll_all(debug, include_bluetooth);
 
     if as_json {
         println!(
@@ -165,7 +168,7 @@ fn run_once(as_json: bool, debug: bool) {
     }
 
     if snapshots.is_empty() {
-        println!("No matched wireless devices found. Run `hidbat --scan` to inspect connected HID devices.");
+        println!("No matched wireless devices found. Run `wireless-battery-monitor --scan` to inspect connected HID devices.");
         return;
     }
 
@@ -175,12 +178,16 @@ fn run_once(as_json: bool, debug: bool) {
             .percent
             .map(|val| format!("{val}%"))
             .unwrap_or_else(|| "--".into());
+        let id_tag = if snap.protocol == "bluetooth_pnp" {
+            "Bluetooth".to_string()
+        } else {
+            format!("{:04X}:{:04X}", snap.vendor_id, snap.product_id)
+        };
         println!(
-            "[{}] {} ({:04X}:{:04X}) : {} · {}",
+            "[{}] {} ({}) : {} · {}",
             snap.kind.label_zh(),
             snap.name,
-            snap.vendor_id,
-            snap.product_id,
+            id_tag,
             pct,
             snap.status_text_zh()
         );

@@ -31,6 +31,7 @@ pub const CMD_INTERVAL_600: u32 = 1014;
 pub const CMD_TOGGLE_NOTIFY: u32 = 1020;
 pub const CMD_TOGGLE_AUTOSTART: u32 = 1021;
 pub const CMD_TOGGLE_PAUSE_FULLSCREEN: u32 = 1022;
+pub const CMD_TOGGLE_BLUETOOTH: u32 = 1023;
 pub const CMD_EXIT: u32 = 1099;
 
 #[derive(PartialEq, Eq)]
@@ -212,6 +213,12 @@ impl TrayIcon {
                 AppendMenuW(menu, MF_POPUP, interval_menu as usize, sub_label.as_ptr());
             }
 
+            append_item(
+                menu,
+                CMD_TOGGLE_BLUETOOTH,
+                "监控蓝牙设备",
+                config.monitor_bluetooth,
+            );
             append_item(
                 menu,
                 CMD_TOGGLE_PAUSE_FULLSCREEN,
@@ -426,10 +433,10 @@ fn draw_single_battery_glyph(
 
 fn build_tooltip(snapshots: &[DeviceSnapshot]) -> String {
     if snapshots.is_empty() {
-        return "HidBat\n未检测到已适配设备".to_string();
+        return "Wireless Battery Monitor\n未检测到已连接外设".to_string();
     }
     let mut lines = Vec::with_capacity(snapshots.len() + 1);
-    lines.push("HidBat 外设电量".to_string());
+    lines.push("外设电量监控".to_string());
     for snap in snapshots.iter().take(4) {
         let value = match (&snap.reading.status, snap.reading.percent) {
             (ReadStatus::Online, Some(pct)) => match snap.reading.charge {

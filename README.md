@@ -1,76 +1,102 @@
-# HidBat — Windows 2.4G / HID 无线外设电量监控
+# Wireless Battery Monitor
 
-轻量、零外部运行时的 Windows 10/11 无线外设电量监控工具。采用 **单一托盘图标 + 现代 Win11 弹出卡片 + 低电主动通知**，设备增加到 2~5 台依然保持任务栏干净整洁。
+<p align="center">
+  <strong>English</strong> | <a href="README.zh-CN.md">简体中文</a>
+</p>
 
-## 特性
+<p align="center">
+  <a href="https://github.com/moeyui1/wireless-battery-monitor/actions/workflows/ci.yml"><img src="https://github.com/moeyui1/wireless-battery-monitor/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078D6.svg" alt="Windows 10/11">
+  <img src="https://img.shields.io/badge/built%20with-Rust-orange.svg" alt="Rust">
+</p>
 
-- **单托盘图标，不占任务栏**：用紧凑的多柱电量条在一个图标位同时呈现多台设备健康度，悬停 Tooltip 直接查看明细，左键打开原生圆角弹出卡片。
-- **极致轻量，零外部依赖**：纯 Rust + Win32 / DWM / GDI+ 实现，不引入 WebView2 / Electron / .NET / Python。单文件 Release 仅约 **650 KB**，常驻私有内存约 **2 MB**，空闲 CPU 接近 **0%**。
-- **原生 Win11 毛玻璃体验**：采用系统级 DWM Acrylic（`DWMSBT_TRANSIENTWINDOW` + 32 位预乘 Alpha 半透明 Fluent 卡片），自动跟随系统任务栏深浅色与系统强调色、支持 Per-Monitor DPI v2 高分屏、热插拔接收器自动感知（`WM_DEVICECHANGE`）与单实例保护。
-- **易扩展开源架构**：
-  - 内置 `devices/*.toml` 声明式设备清单（编译打包进单 exe），并支持通过同目录 `devices.local.toml` 或 `%APPDATA%\hidbat\devices.toml` **免编译热加载新设备**。
-  - 协议族与 UI 完全解耦，支持按协议族复用（`razer90`、`mchose_qhw`）以及零代码配置的通用帧驱动（`generic_frame`）。
-- **安全与隐私**：完全离线，无联网、无遥测、默认不写日志文件；仅对精确匹配的接口发送只读电量查询，不触碰灯效、DPI、键位或固件。
+A lightweight, zero-runtime-dependency Windows 10/11 battery monitor for **2.4G wireless HID peripherals** and **Windows Bluetooth devices**. Instead of cluttering the taskbar with one icon per device, it uses a **single multi-bar tray icon** paired with a **native Windows 11 Acrylic flyout** that adapts to your system theme and accent color.
 
-## 已支持设备
+<p align="center">
+  <img src="docs/assets/flyout-preview.png" alt="Wireless Battery Monitor Win11 Acrylic Flyout Preview" width="440">
+</p>
 
-| 设备 | 类型 | VID:PID | 协议族 | 验证状态 |
-|---|---|---|---|---|
-| Razer Basilisk V3 Pro (2.4G) | 鼠标 | `1532:00AB` | `razer90` | 真机已验证（兼容雷云后台并发） |
-| MCHOSE G87 V3 (2.4G) | 键盘 | `3837:1015` | `mchose_qhw` | 真机已验证 |
-| Razer Basilisk V3 Pro (Wired) / Viper V2 Pro / DeathAdder V3 Pro | 鼠标 | `1532:00AA` / `00A6` / `00B7` | `razer90` | 同协议族 TOML 定义 |
-| MCHOSE K87 V3 / G98 V3 (2.4G) | 键盘 | `3837:1015` | `mchose_qhw` | 同协议族 TOML 定义 |
-| Logitech LIGHTSPEED (`C547` / `C53F` / `C539`) | 鼠标 | `046D:C547` 等 | `logitech_hidpp` | HID++ 2.0 协议族 + 模拟报文单测 |
-| MCHOSE X9 (2.4G) | 耳机 | `3837:6045` | `generic_frame` | 零代码 TOML 定义 + 模拟报文单测 |
+## Features
 
-想为你的外设添加支持？查看 [docs/ADDING_DEVICES.md](docs/ADDING_DEVICES.md)。
+- **Single Tray Icon + Native Win11 Acrylic Flyout**: Shows all connected peripherals as compact vertical battery bars in one tray slot. Hover for a multiline summary; left-click for a frosted Win11 Acrylic (`DWMSBT_TRANSIENTWINDOW`) flyout synced live with your Windows shell theme (`SystemUsesLightTheme`) and accent palette (`Explorer\Accent\AccentPalette`).
+- **2.4G HID + Windows Bluetooth Unified**: Reads vendor-specific 2.4G wireless dongles via direct Win32 HID alongside connected Bluetooth mice, keyboards, headsets, and gamepads via native Windows PnP properties — automatically filtering out disconnected/stale Bluetooth devices.
+- **Ultra-Lightweight, Zero Runtime Dependencies**: Pure Rust + Win32 / DWM / GDI+ (`~690 KB` standalone `.exe`, zero `.NET` / `WebView2` / `Electron` / `Python` dependencies). Idle background memory sits at `~0.1–0.2 MB` Task Manager Private Working Set (`~2–3 MB` committed) with `0.00%` idle CPU and EcoQoS E-core scheduling for background polls.
+- **Game-Friendly Low Interference**: Defaults to a 5-minute poll interval, caches matched HID paths between polls, pauses scheduled polling automatically in fullscreen games/videos (`SHQueryUserNotificationState`) and when locked, and refreshes immediately when you open the flyout afterward.
+- **Effortless Device Contributions**: Built-in `devices/*.toml` catalogs are auto-discovered at build time (`build.rs`), and users can test new devices live without recompiling using `devices.local.toml` + `--validate` + right-click reload.
+- **Offline & Privacy-First**: Zero network calls, zero telemetry, no log files by default, and strictly read-only battery queries (never touches lighting, DPI, keymaps, or firmware).
 
-## 使用方式
+## Supported Devices
 
-直接双击 `hidbat.exe` 即可驻留托盘（无控制台黑窗）：
+See the full catalog and verification status in **[docs/SUPPORTED_DEVICES.md](docs/SUPPORTED_DEVICES.md)** ([中文清单](docs/SUPPORTED_DEVICES.zh-CN.md)).
 
-- **左键点击托盘图标**：打开 / 收起电量弹出卡片（点击卡片外区域或按 `Esc` 自动收起）。
-- **鼠标悬停托盘图标**：直接查看所有设备电量摘要。
-- **右键点击托盘图标**：立即刷新、重新加载设备配置、切换刷新间隔（1 / 2 / 5 / 10 分钟，默认 5 分钟）、全屏时暂停轮询（默认开启）、低电量提醒开关、开机自启、退出。
+- **Bluetooth**: Any Bluetooth mouse, keyboard, headset (HFP), or gamepad whose battery is reported by Windows Settings (toggleable in tray menu).
+- **2.4G Wireless HID**: Built-in support for **Razer** (`razer90`, Synapse-safe), **MCHOSE** (`mchose_qhw` & `generic_frame`), and **Logitech LIGHTSPEED** (`logitech_hidpp`), plus a zero-code `generic_frame` TOML driver (with optional `sum8` / `xor8` checksums) for adding other 2.4G devices.
 
-### 命令行诊断模式
+Want to add your mouse, keyboard, or headset? Read **[docs/ADDING_DEVICES.md](docs/ADDING_DEVICES.md)** ([中文适配指南](docs/ADDING_DEVICES.zh-CN.md)) — most devices require **only ~10 lines of TOML and zero Rust code**.
+
+## Quick Start
+
+1. Download `wireless-battery-monitor.exe` from [Releases](https://github.com/moeyui1/wireless-battery-monitor/releases) (or build from source below).
+2. Double-click `wireless-battery-monitor.exe` — it runs directly in the system tray with no console window.
+3. **Left-click** the tray icon to open/close the flyout; **hover** to glance at all devices; **right-click** for Refresh, Reload Device Config, Poll Interval (`1 / 2 / 5 / 10 min`), Bluetooth Monitoring, Pause in Fullscreen, Low-Battery Alerts (`20%` / `10%`), and Launch at Startup.
+
+### CLI & Diagnostic Mode
 
 ```powershell
-# 读取一次当前已适配设备电量
-.\hidbat.exe --once | Out-Host
+# Read all matched 2.4G & connected Bluetooth devices once
+.\wireless-battery-monitor.exe --once | Out-Host
 
-# 输出 JSON（便于接入其他脚本/小组件）
-.\hidbat.exe --once --json | Out-Host
+# Export readings as JSON (useful for widgets/scripts)
+.\wireless-battery-monitor.exe --once --json | Out-Host
 
-# 只读扫描本机所有 HID 接口（适配新设备或提 Issue 时使用）
-.\hidbat.exe --scan | Out-Host
+# Read-only scan of all local HID interfaces (for adding new devices or filing an issue)
+.\wireless-battery-monitor.exe --scan | Out-Host
 
-# 校验内置及本地自定义 devices.local.toml 配置语法与参数
-.\hidbat.exe --validate | Out-Host
+# Validate built-in and local devices.local.toml catalogs
+.\wireless-battery-monitor.exe --validate | Out-Host
 
-# 打印原始收发帧用于协议调试
-.\hidbat.exe --once --debug | Out-Host
+# Trace raw TX/RX frames to stderr
+.\wireless-battery-monitor.exe --once --debug | Out-Host
 ```
 
-## 从源码构建
+## Building from Source
 
-支持 `x86_64-pc-windows-msvc` 与 `x86_64-pc-windows-gnu`：
+Works with both `x86_64-pc-windows-msvc` and `x86_64-pc-windows-gnu`:
 
 ```powershell
 cargo test
+cargo run -- --validate
 cargo build --release
-# 产出位于 target\release\hidbat.exe
+# Output: target\release\wireless-battery-monitor.exe
 ```
 
-## 架构概览
+## Architecture
 
 ```text
-devices/            内置声明式设备表（razer.toml, mchose.toml）
+build.rs                Auto-discovers and embeds devices/*.toml at compile time
+devices/                Declarative per-vendor TOML device definitions
 src/
-  model.rs          核心数据结构（DeviceSnapshot, BatteryReading）
-  registry.rs       TOML 设备表加载、本地热加载覆盖、严格 HID 接口匹配
-  hid/              HidTransport 抽象 + Win32 OVERLAPPED 异步读写与跨进程设备锁
-  protocols/        协议驱动（razer90, mchose_qhw, generic_frame）+ 模拟单测
-  monitor.rs        轮询引擎、休眠上次电量缓存、低电提醒去重
-  ui/               Win32 隐藏消息窗、GDI+ 渲染、多柱托盘图标、Win11 圆角弹出层
+  model.rs              Core types (DeviceSnapshot, BatteryReading, ChargeState)
+  registry.rs           TOML loader, local override merging, schema validation, HID matching
+  bluetooth.rs          Native Windows SetupAPI Bluetooth PnP battery reader
+  hid/                  Mockable HidTransport trait + Win32 OVERLAPPED async HID & device mutex
+  protocols/            Protocol families (razer90, mchose_qhw, logitech_hidpp, generic_frame)
+  monitor.rs            Cached polling engine, sleep memory, low-battery alert deduplication
+  ui/                   Win32 tray icon, DWM Acrylic + 32-bit PARGB GDI+ flyout, theme sync
 ```
+
+## Contributing
+
+Contributions — especially new device definitions and hardware verifications — are very welcome!
+- Adding a new device: **[docs/ADDING_DEVICES.md](docs/ADDING_DEVICES.md)**
+- Development & PR guidelines: **[CONTRIBUTING.md](CONTRIBUTING.md)**
+- Can't reverse-engineer your device yet? Open a [Device Support Request](https://github.com/moeyui1/wireless-battery-monitor/issues/new?template=device_request.yml) with your `--scan` output.
+
+## Credits & Inspiration
+
+Inspired by [yszyszysz233/2.4G-battery-viewer](https://github.com/yszyszysz233/2.4G-battery-viewer) and protocol documentation from the open-source peripheral community (including OpenRazer and HID++ 2.0).
+
+## License
+
+[MIT](LICENSE)

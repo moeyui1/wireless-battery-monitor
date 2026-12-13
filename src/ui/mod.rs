@@ -21,8 +21,8 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use tray::{
     TrayIcon, CMD_EXIT, CMD_INTERVAL_120, CMD_INTERVAL_300, CMD_INTERVAL_60, CMD_INTERVAL_600,
-    CMD_OPEN_FLYOUT, CMD_REFRESH_NOW, CMD_RELOAD_CONFIG, CMD_TOGGLE_AUTOSTART, CMD_TOGGLE_NOTIFY,
-    CMD_TOGGLE_PAUSE_FULLSCREEN,
+    CMD_OPEN_FLYOUT, CMD_REFRESH_NOW, CMD_RELOAD_CONFIG, CMD_TOGGLE_AUTOSTART,
+    CMD_TOGGLE_BLUETOOTH, CMD_TOGGLE_NOTIFY, CMD_TOGGLE_PAUSE_FULLSCREEN,
 };
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, WPARAM,
@@ -61,6 +61,7 @@ enum WorkerCmd {
         low_threshold: u8,
         critical_threshold: u8,
         rescan_devices: bool,
+        include_bluetooth: bool,
     },
     ReloadRegistry(DeviceRegistry),
     Shutdown,
@@ -107,6 +108,7 @@ impl AppController {
             low_threshold: self.config.low_battery_threshold,
             critical_threshold: self.config.critical_battery_threshold,
             rescan_devices,
+            include_bluetooth: self.config.monitor_bluetooth,
         });
     }
 
@@ -220,11 +222,11 @@ pub fn run_tray_app(debug: bool) -> Result<(), String> {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
 
-    let msg_activate = unsafe { RegisterWindowMessageW(to_wide("HidBatActivateFlyout").as_ptr()) };
+    let msg_activate = unsafe { RegisterWindowMessageW(to_wide("WbmActivateFlyout").as_ptr()) };
     let msg_taskbar_created = unsafe { RegisterWindowMessageW(to_wide("TaskbarCreated").as_ptr()) };
 
     let _instance_guard = unsafe {
-        let name = to_wide("Local\\hidbat_single_instance");
+        let name = to_wide("Local\\wbm_single_instance");
         let handle = CreateMutexW(null(), 0, name.as_ptr());
         if handle.is_null() {
             return Err("CreateMutexW(single_instance) failed".to_string());
@@ -241,7 +243,7 @@ pub fn run_tray_app(debug: bool) -> Result<(), String> {
     let registry = DeviceRegistry::load_default()?;
     let config = AppConfig::load();
 
-    let class_name = to_wide("HidBatControllerWindow");
+    let class_name = to_wide("WbmControllerWindow");
     let hwnd = unsafe {
         let hinstance = GetModuleHandleW(null());
         let wc = WNDCLASSEXW {
@@ -262,7 +264,7 @@ pub fn run_tray_app(debug: bool) -> Result<(), String> {
         let hwnd = CreateWindowExW(
             0,
             class_name.as_ptr(),
-            to_wide("HidBatController").as_ptr(),
+            to_wide("WbmController").as_ptr(),
             WS_OVERLAPPED,
             0,
             0,
@@ -284,7 +286,7 @@ pub fn run_tray_app(debug: bool) -> Result<(), String> {
     let worker_shared = Arc::clone(&shared);
     let hwnd_raw = hwnd as usize;
     let worker = thread::Builder::new()
-        .name("hidbat-poll".to_string())
+        .name("wbm-poll".to_string())
         .stack_size(128 * 1024)
         .spawn(move || {
             enable_thread_efficiency_mode();
@@ -295,8 +297,10 @@ pub fn run_tray_app(debug: bool) -> Result<(), String> {
                         low_threshold,
                         critical_threshold,
                         rescan_devices,
+                        include_bluetooth,
                     } => {
-                        let snapshots = engine.poll_with_rescan(debug, rescan_devices);
+                        let snapshots =
+                            engine.poll_with_options(debug, rescan_devices, include_bluetooth);
                         let alerts =
                             engine.evaluate_alerts(&snapshots, low_threshold, critical_threshold);
                         {
@@ -418,6 +422,11 @@ unsafe extern "system" fn controller_wndproc(
                         CMD_INTERVAL_120 => ctrl.set_poll_interval(120),
                         CMD_INTERVAL_300 => ctrl.set_poll_interval(300),
                         CMD_INTERVAL_600 => ctrl.set_poll_interval(600),
+                        CMD_TOGGLE_BLUETOOTH => {
+                            ctrl.config.monitor_bluetooth = !ctrl.config.monitor_bluetooth;
+                            let _ = ctrl.config.save();
+                            ctrl.trigger_poll(false);
+                        }
                         CMD_TOGGLE_PAUSE_FULLSCREEN => {
                             ctrl.config.pause_on_fullscreen = !ctrl.config.pause_on_fullscreen;
                             let _ = ctrl.config.save();
