@@ -45,6 +45,7 @@ const WM_APP_POLL_DONE: u32 = 0x8000 + 2;
 const TIMER_POLL_ID: usize = 1;
 const TIMER_DEVICE_DEBOUNCE_ID: usize = 2;
 const DBT_DEVNODES_CHANGED: usize = 0x0007;
+const WM_DWMCOLORIZATIONCOLORCHANGED: u32 = 0x0320;
 
 enum WorkerCmd {
     Poll {
@@ -416,7 +417,7 @@ unsafe extern "system" fn controller_wndproc(
             }
             0
         }
-        WM_SETTINGCHANGE => {
+        WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED => {
             let dpi = GetDpiForSystem().max(96);
             ctrl.tray.add_or_update(&ctrl.snapshots, dpi);
             ctrl.flyout.refresh_theme();
