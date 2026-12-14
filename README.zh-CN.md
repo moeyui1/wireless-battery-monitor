@@ -101,6 +101,19 @@ src/
 - 开发与 PR 规范：**[CONTRIBUTING.md](CONTRIBUTING.md)**
 - 不会抓包或想请求适配？可以直接提交 [新设备适配申请](https://github.com/moeyui1/wireless-battery-monitor/issues/new?template=device_request.yml) 并附上 `--scan` 输出。
 
+## 常见问题（FAQ）
+
+**Q：装在远程桌面（RDP / Parsec / Moonlight / ToDesk）或虚拟机里能读到本机的无线设备电量吗？**
+不能。远程桌面只转发虚拟键鼠输入事件，不会把本地电脑的 2.4G 接收器厂商 HID 接口或蓝牙 PnP 电量属性暴露给远端系统。请将本工具安装在**物理插着 2.4G 接收器或直连蓝牙外设的那台本地主机**上使用。
+
+**Q：下载 `.exe` 时为什么 Windows SmartScreen 或 Defender 可能会拦截提示？**
+开源单文件目前尚未购买商业代码签名证书，新版本哈希缺乏微软信誉容易触发提示。所有 Release 均由本仓库 GitHub Actions（`.github/workflows/release.yml`）从公开源码透明构建并附带 `SHA256SUMS.txt`；你也可以随时使用 `cargo build --release` 自行编译。
+
+**Q：为什么某台 2.4G 或蓝牙设备没有显示，或显示「休眠或关机」？**
+- 2.4G 外设进入深度休眠时接收器不会返回实时电量，动一下鼠标或按一下键盘再点刷新即可。
+- 蓝牙外设仅在当前已连接、且 Windows「设置 → 蓝牙和其他设备」本身能显示电量时自动出现。
+- 若你的 2.4G 型号尚未内置，请运行 `.\wireless-battery-monitor.exe --scan | Out-Host` 并参考 [docs/ADDING_DEVICES.zh-CN.md](docs/ADDING_DEVICES.zh-CN.md) 适配。
+
 ## 致谢与灵感
 
 灵感源自 [yszyszysz233/2.4G-battery-viewer](https://github.com/yszyszysz233/2.4G-battery-viewer)，并参考了 OpenRazer、HID++ 2.0 等开源外设协议资料。

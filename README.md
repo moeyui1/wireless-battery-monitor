@@ -101,6 +101,19 @@ Contributions — especially new device definitions and hardware verifications �
 - Development & PR guidelines: **[CONTRIBUTING.md](CONTRIBUTING.md)**
 - Can't reverse-engineer your device yet? Open a [Device Support Request](https://github.com/moeyui1/wireless-battery-monitor/issues/new?template=device_request.yml) with your `--scan` output.
 
+## FAQ
+
+**Q: Does it work when installed inside Remote Desktop (RDP / Parsec / Moonlight / ToDesk) or a VM?**
+No. Remote desktop sessions only forward virtual mouse/keyboard input events — they do not expose the local machine's physical 2.4G USB HID vendor interfaces or Bluetooth PnP battery properties. Install and run **Wireless Battery Monitor** on the local host where your 2.4G receivers and Bluetooth peripherals are physically connected.
+
+**Q: Why does Windows SmartScreen or Defender warn when downloading the `.exe`?**
+Because the release binary is not yet Authenticode code-signed. Every release is built transparently from source by GitHub Actions (`.github/workflows/release.yml`) and published with `SHA256SUMS.txt`. You can also verify and build it yourself with `cargo build --release`.
+
+**Q: Why is my 2.4G or Bluetooth device missing or showing as sleeping?**
+- Move/press a key to wake sleeping 2.4G peripherals and click Refresh.
+- Bluetooth devices appear automatically only while connected and when Windows **Settings → Bluetooth & devices** reports their battery level.
+- For unadapted 2.4G models, run `.\wireless-battery-monitor.exe --scan | Out-Host` and see [docs/ADDING_DEVICES.md](docs/ADDING_DEVICES.md).
+
 ## Credits & Inspiration
 
 Inspired by [yszyszysz233/2.4G-battery-viewer](https://github.com/yszyszysz233/2.4G-battery-viewer) and protocol documentation from the open-source peripheral community (including OpenRazer and HID++ 2.0).
