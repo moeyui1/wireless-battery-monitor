@@ -479,7 +479,7 @@ fn render_tray_hicon(
             }
 
             let frame_color = if matches!(snap.reading.status, ReadStatus::Online)
-                && snap.reading.percent.unwrap_or(100) <= 20
+                && snap.reading.percent.unwrap_or(100) <= 15
                 && !matches!(snap.reading.charge, ChargeState::Charging)
             {
                 palette.accent_low

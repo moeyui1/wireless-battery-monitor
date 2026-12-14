@@ -143,7 +143,7 @@ impl Palette {
             return self.accent_charging;
         }
         match percent {
-            Some(val) if val <= 20 => self.accent_low,
+            Some(val) if val <= 15 => self.accent_low,
             Some(val) if val < 50 => self.accent_warn,
             Some(_) => self.accent_ok,
             None => self.accent_sleep,

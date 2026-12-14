@@ -44,7 +44,7 @@ Want to add your mouse, keyboard, or headset? Read **[docs/ADDING_DEVICES.md](do
 
 1. Download `wireless-battery-monitor.exe` from [Releases](https://github.com/moeyui1/wireless-battery-monitor/releases) (or build from source below).
 2. Double-click `wireless-battery-monitor.exe` — it runs directly in the system tray with no console window.
-3. **Left-click** the taskbar capsule (or tray icon) to open/close the flyout; **right-click** to switch **Display Mode (Taskbar Capsule: Left of Tray / Taskbar Left, or System Tray Icon)**, **Sort Devices (By Type: Mouse / Keyboard / Headset / Gamepad, or Lowest Battery First)**, Refresh, Reload Device Config, Check for Updates, Poll Interval (`1 / 2 / 5 / 10 min`), Language (`Auto / English / 简体中文`), Bluetooth Monitoring, Pause in Fullscreen, Check Updates on Open, Low-Battery Alerts (`20%` / `10%`), and Launch at Startup.
+3. **Left-click** the taskbar capsule (or tray icon) to open/close the flyout; **right-click** to switch **Display Mode (Taskbar Capsule: Left of Tray / Taskbar Left, or System Tray Icon)**, **Sort Devices (By Type: Mouse / Keyboard / Headset / Gamepad, or Lowest Battery First)**, Refresh, Reload Device Config, Check for Updates, Poll Interval (`1 / 2 / 5 / 10 min`), Language (`Auto / English / 简体中文`), Bluetooth Monitoring, Pause in Fullscreen, Check Updates on Open, Low-Battery Alerts (`15%` / `10%`), and Launch at Startup.
 
 ### CLI & Diagnostic Mode
 

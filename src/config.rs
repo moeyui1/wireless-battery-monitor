@@ -62,7 +62,7 @@ fn default_true() -> bool {
 }
 
 fn default_low_threshold() -> u8 {
-    20
+    15
 }
 
 fn default_critical_threshold() -> u8 {

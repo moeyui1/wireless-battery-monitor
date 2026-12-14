@@ -569,7 +569,7 @@ pub(crate) fn paint_pill(
     };
     let any_low = snapshots.iter().any(|snap| {
         snap.is_live()
-            && snap.reading.percent.unwrap_or(100) <= 20
+            && snap.reading.percent.unwrap_or(100) <= 15
             && !matches!(snap.reading.charge, ChargeState::Charging)
     });
 
