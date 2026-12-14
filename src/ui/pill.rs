@@ -1,6 +1,7 @@
-use super::gdiplus::{render_to_pargb_surface, BoxRect, Canvas};
+use super::gdiplus::{render_to_pargb_surface, BoxRect, Canvas, HAlign};
 use super::theme::{is_taskbar_light_theme, Palette};
 use crate::config::CapsuleAnchor;
+use crate::i18n::Lang;
 use crate::model::{ChargeState, DeviceSnapshot};
 use std::ffi::{c_void, OsStr};
 use std::mem::{size_of, zeroed};
@@ -61,11 +62,13 @@ struct PillState {
     snapshots: Vec<DeviceSnapshot>,
     enabled: bool,
     anchor: CapsuleAnchor,
+    lang: Lang,
     hover: bool,
     tracking_mouse: bool,
     last_rect: RECT,
     last_scale: f32,
     last_light_taskbar: bool,
+    last_lang: Lang,
 }
 
 pub struct TaskbarPillWindow {
@@ -74,7 +77,12 @@ pub struct TaskbarPillWindow {
 }
 
 impl TaskbarPillWindow {
-    pub fn create(owner_hwnd: HWND, enabled: bool, anchor: CapsuleAnchor) -> Result<Self, String> {
+    pub fn create(
+        owner_hwnd: HWND,
+        enabled: bool,
+        anchor: CapsuleAnchor,
+        lang: Lang,
+    ) -> Result<Self, String> {
         let class_name = to_wide("WbmTaskbarPillWindow");
         unsafe {
             let hinstance = GetModuleHandleW(null());
@@ -117,11 +125,13 @@ impl TaskbarPillWindow {
                 snapshots: Vec::new(),
                 enabled,
                 anchor,
+                lang,
                 hover: false,
                 tracking_mouse: false,
                 last_rect: zeroed(),
                 last_scale: 1.0,
                 last_light_taskbar: is_taskbar_light_theme(),
+                last_lang: lang,
             });
             SetWindowLongPtrW(
                 hwnd,
@@ -141,6 +151,11 @@ impl TaskbarPillWindow {
 
     pub fn set_anchor(&mut self, anchor: CapsuleAnchor) -> PillStatus {
         self.state.anchor = anchor;
+        self.sync(true)
+    }
+
+    pub fn set_lang(&mut self, lang: Lang) -> PillStatus {
+        self.state.lang = lang;
         self.sync(true)
     }
 
@@ -215,13 +230,16 @@ unsafe fn sync_pill_inner(hwnd: HWND, state: &mut PillState, force_redraw: bool)
         || rect.bottom != state.last_rect.bottom;
     let theme_changed = light_taskbar != state.last_light_taskbar;
     let scale_changed = (scale - state.last_scale).abs() > 0.01;
+    let lang_changed = state.lang != state.last_lang;
     let was_hidden = IsWindowVisible(hwnd) == 0;
 
     state.last_rect = rect;
     state.last_scale = scale;
     state.last_light_taskbar = light_taskbar;
+    state.last_lang = state.lang;
 
-    if force_redraw || rect_changed || theme_changed || scale_changed || was_hidden {
+    if force_redraw || rect_changed || theme_changed || scale_changed || lang_changed || was_hidden
+    {
         render_layered_pill(hwnd, state, rect, scale, light_taskbar);
     }
 
@@ -501,6 +519,7 @@ unsafe fn render_layered_pill(
                 scale,
                 state.hover,
                 light_taskbar,
+                state.lang,
             );
         });
 
@@ -530,6 +549,7 @@ unsafe fn render_layered_pill(
     ReleaseDC(null_mut(), screen_dc);
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_pill(
     canvas: &Canvas,
     snapshots: &[DeviceSnapshot],
@@ -538,6 +558,7 @@ pub(crate) fn paint_pill(
     s: f32,
     hover: bool,
     light_taskbar: bool,
+    lang: Lang,
 ) {
     canvas.clear(0x0000_0000);
 
@@ -595,11 +616,20 @@ pub(crate) fn paint_pill(
 
     let count = snapshots.len().min(MAX_CAPSULE_DEVICES);
     if count == 0 {
-        let bar_w = pill_w * 0.54;
-        let bar_h = 5.0 * s;
-        let bx = (width - bar_w) * 0.5;
-        let by = (height - bar_h) * 0.5;
-        canvas.fill_rounded_rect(bx, by, bar_w, bar_h, bar_h * 0.5, track_col);
+        let text_col = if light_taskbar {
+            0x9E00_0000
+        } else {
+            0xB8FF_FFFF
+        };
+        let font_px = (10.5 * ((height / s) / LOGICAL_HEIGHT).clamp(0.72, 1.0) * s).max(9.0);
+        canvas.draw_text(
+            lang.no_devices_label(),
+            BoxRect::new(8.0 * s, 0.0, width - 16.0 * s, height),
+            font_px,
+            false,
+            HAlign::Center,
+            text_col,
+        );
         return;
     }
 

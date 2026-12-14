@@ -39,6 +39,13 @@ impl Lang {
         }
     }
 
+    pub fn no_devices_label(self) -> &'static str {
+        match self {
+            Self::Zh => "无设备",
+            Self::En => "No devices",
+        }
+    }
+
     pub fn empty_title(self) -> &'static str {
         match self {
             Self::Zh => "未检测到已适配的无线外设",

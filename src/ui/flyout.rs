@@ -574,6 +574,8 @@ fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f3
         .unwrap_or(0);
     let badge_text = if state.view.is_refreshing {
         Some(lang.refreshing().to_string())
+    } else if state.view.snapshots.is_empty() {
+        Some(lang.no_devices_label().to_string())
     } else {
         lang.format_stale_age(now, latest_ts)
     };

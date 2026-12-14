@@ -249,9 +249,12 @@ impl AppController {
     fn set_language(&mut self, pref: LanguagePref) {
         self.config.language = pref;
         let _ = self.config.save();
+        let lang = self.lang();
+        let status = self.pill.set_lang(lang);
+        self.reconcile_pill_status(status);
         if self.wants_tray_icon() {
             let dpi = unsafe { GetDpiForSystem().max(96) };
-            self.tray.add_or_update(&self.snapshots, dpi, self.lang());
+            self.tray.add_or_update(&self.snapshots, dpi, lang);
         }
         self.flyout.update(self.build_view_model());
     }
@@ -683,6 +686,7 @@ pub fn run_tray_app(debug: bool) -> Result<(), String> {
         hwnd,
         config.display_mode == DisplayMode::Capsule,
         config.capsule_anchor,
+        Lang::resolve(config.language),
     )?;
     let mut tray = TrayIcon::new(hwnd, WM_APP_TRAY);
     if config.display_mode == DisplayMode::TrayIcon {
