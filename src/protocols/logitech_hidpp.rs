@@ -325,6 +325,7 @@ mod tests {
         params.insert("chemistry".into(), toml::Value::String(chemistry.into()));
         DeviceSpec {
             id: "logi-test".into(),
+            group: None,
             name: "Logitech Test".into(),
             kind: DeviceKind::Mouse,
             vendor_id: 0x046D,

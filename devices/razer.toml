@@ -3,6 +3,7 @@
 
 [[devices]]
 id = "razer-basilisk-v3-pro-wireless"
+group = "razer-basilisk-v3-pro"
 name = "Razer Basilisk V3 Pro"
 kind = "mouse"
 vendor_id = 0x1532
@@ -17,7 +18,8 @@ transaction_id = 0x1F
 
 [[devices]]
 id = "razer-basilisk-v3-pro-wired"
-name = "Razer Basilisk V3 Pro (Wired)"
+group = "razer-basilisk-v3-pro"
+name = "Razer Basilisk V3 Pro"
 kind = "mouse"
 vendor_id = 0x1532
 product_id = 0x00AA

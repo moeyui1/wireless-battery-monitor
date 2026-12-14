@@ -15,6 +15,7 @@
 # ---------------------------------------------------------------------------
 # [[devices]]
 # id = "razer-my-mouse-wireless"
+# group = "razer-my-mouse"     # optional: merge wired + 2.4G PIDs of the same physical device
 # name = "Razer My Mouse"
 # kind = "mouse"               # mouse | keyboard | headset | gamepad | other
 # vendor_id = 0x1532

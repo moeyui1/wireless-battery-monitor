@@ -34,7 +34,7 @@ Windows 10/11 原生会读取标准 **BLE GATT Battery Service（`0x180F`）** �
 | 型号 | 类型 | VID:PID | 接口匹配条件 | 协议族 | 支持能力 | 状态 |
 |---|---|---|---|---|---|---|
 | Razer Basilisk V3 Pro（2.4G） | 鼠标 | `1532:00AB` | `UP=0x0001 U=0x0002 feat=91` | `razer90` | 电量、充电、休眠、兼容雷云并发 | ✅ 真机已验证 |
-| Razer Basilisk V3 Pro（有线） | 鼠标 | `1532:00AA` | `UP=0x0001 U=0x0002 feat=91` | `razer90` | 电量、充电 | 🧪 协议已验证 |
+| Razer Basilisk V3 Pro（有线） | 鼠标 | `1532:00AA` | `UP=0x0001 U=0x0002 feat=91` | `razer90` | 电量、充电、与 2.4G 自动合并去重 | ✅ 真机已验证 |
 | Razer Viper V2 Pro（2.4G） | 鼠标 | `1532:00A6` | `UP=0x0001 U=0x0002 feat=91` | `razer90` | 电量、充电、休眠 | 🧪 协议已验证 |
 | Razer DeathAdder V3 Pro（2.4G） | 鼠标 | `1532:00B7` | `UP=0x0001 U=0x0002 feat=91` | `razer90` | 电量、充电、休眠 | 🧪 协议已验证 |
 

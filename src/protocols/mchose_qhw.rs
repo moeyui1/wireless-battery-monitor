@@ -139,6 +139,7 @@ mod tests {
     fn test_spec() -> DeviceSpec {
         DeviceSpec {
             id: "mchose-g87-v3-24g".into(),
+            group: None,
             name: "MCHOSE G87 V3".into(),
             kind: DeviceKind::Keyboard,
             vendor_id: 0x3837,

@@ -2,6 +2,18 @@
 
 All notable changes to `wireless-battery-monitor` are documented in this file.
 
+## [v0.3.3] - 2026-12-14
+
+### 中文
+- **多模设备有线 / 无线自动合并去重**：在设备配置（`devices/*.toml`）新增可选 `group` 字段，将同一物理设备的多个 HID 连接方式（如 2.4G 接收器与 USB 有线充电口）合并为单条设备记录，自动优先展示在线/充电态读数，并在切换有线与无线时无缝保留历史电量记忆与低电提醒状态。
+- **修复雷蛇巴塞利斯蛇 V3 专业版有线充电重复显示**：为 `Razer Basilisk V3 Pro` 的无线（`1532:00AB`）与有线（`1532:00AA`）配置绑定同一分组并统一名称，插线充电时不再出现两条鼠标记录，直接原地切换为充电状态。
+- **三模 2.4G / 蓝牙同名防重**：当某台外设已切换至蓝牙在线且 2.4G 接收器仍插在电脑上休眠时，自动隐藏重复的休眠 2.4G 条目。
+
+### English
+- **Multi-mode wired / wireless device deduplication**: Added an optional `group` field in `devices/*.toml` to merge multiple HID transports of the same physical peripheral (such as a 2.4G receiver and USB-C wired charging port) into a single logical device, prioritizing active/charging readings while preserving cached last-good battery and alert state seamlessly across handoffs.
+- **Fix duplicate Razer Basilisk V3 Pro while charging wired**: Grouped `Razer Basilisk V3 Pro` wireless (`1532:00AB`) and wired (`1532:00AA`) entries under one logical device so plugging in the charging cable updates the existing card in place instead of showing a second mouse.
+- **Tri-mode 2.4G / Bluetooth deduplication**: Automatically suppress a sleeping 2.4G entry when a live Bluetooth device with the same category and name is currently active.
+
 ## [v0.3.2] - 2026-12-14
 
 ### 中文

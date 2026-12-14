@@ -10,6 +10,8 @@ include!(concat!(env!("OUT_DIR"), "/builtin_devices.rs"));
 #[derive(Debug, Clone, Deserialize)]
 pub struct DeviceSpec {
     pub id: String,
+    #[serde(default)]
+    pub group: Option<String>,
     pub name: String,
     pub kind: DeviceKind,
     pub vendor_id: u16,
@@ -63,6 +65,14 @@ impl ValidationReport {
 }
 
 impl DeviceSpec {
+    pub fn logical_id(&self) -> &str {
+        self.group
+            .as_deref()
+            .map(str::trim)
+            .filter(|val| !val.is_empty())
+            .unwrap_or(&self.id)
+    }
+
     pub fn matches(&self, iface: &HidInterfaceInfo) -> bool {
         if iface.vendor_id != self.vendor_id || iface.product_id != self.product_id {
             return false;

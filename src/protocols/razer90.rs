@@ -181,6 +181,7 @@ mod tests {
         params.insert("transaction_id".into(), toml::Value::Integer(0x1F));
         DeviceSpec {
             id: "razer-test".into(),
+            group: None,
             name: "Razer Test".into(),
             kind: DeviceKind::Mouse,
             vendor_id: 0x1532,

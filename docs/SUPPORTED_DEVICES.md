@@ -34,7 +34,7 @@ Windows 10/11 natively reads battery levels for standard **BLE GATT Battery Serv
 | Model | Kind | VID:PID | Interface Filter | Protocol | Capabilities | Status |
 |---|---|---|---|---|---|---|
 | Razer Basilisk V3 Pro (2.4G) | Mouse | `1532:00AB` | `UP=0x0001 U=0x0002 feat=91` | `razer90` | Battery %, Charging, Sleep, Synapse-safe | ✅ Hardware Verified |
-| Razer Basilisk V3 Pro (Wired) | Mouse | `1532:00AA` | `UP=0x0001 U=0x0002 feat=91` | `razer90` | Battery %, Charging | 🧪 Protocol Verified |
+| Razer Basilisk V3 Pro (Wired) | Mouse | `1532:00AA` | `UP=0x0001 U=0x0002 feat=91` | `razer90` | Battery %, Charging, auto-merged with 2.4G | ✅ Hardware Verified |
 | Razer Viper V2 Pro (2.4G) | Mouse | `1532:00A6` | `UP=0x0001 U=0x0002 feat=91` | `razer90` | Battery %, Charging, Sleep | 🧪 Protocol Verified |
 | Razer DeathAdder V3 Pro (2.4G) | Mouse | `1532:00B7` | `UP=0x0001 U=0x0002 feat=91` | `razer90` | Battery %, Charging, Sleep | 🧪 Protocol Verified |
 

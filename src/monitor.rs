@@ -1,6 +1,8 @@
 use crate::bluetooth::read_connected_bluetooth_devices;
 use crate::hid::win32::{enumerate_hid, DeviceMutexGuard, Win32HidTransport};
-use crate::model::{now_epoch_secs, BatteryReading, ChargeState, DeviceSnapshot, ReadStatus};
+use crate::model::{
+    now_epoch_secs, BatteryReading, ChargeState, DeviceKind, DeviceSnapshot, ReadStatus,
+};
 use crate::protocols::driver_for;
 use crate::registry::{DeviceRegistry, DeviceSpec, MatchedDevice};
 use std::collections::{HashMap, HashSet};
@@ -96,24 +98,41 @@ impl MonitorEngine {
             return self.poll_with_options(debug, true, include_bluetooth, sleep_hide_after_secs);
         }
 
-        let mut present_ids: HashSet<String> = HashSet::with_capacity(raw_readings.len());
-        let mut snapshots = Vec::with_capacity(raw_readings.len());
-        for (spec, reading) in raw_readings {
-            present_ids.insert(spec.id.clone());
-            if self.record_hid_reading(&spec.id, &reading, now, sleep_hide_after_secs) {
-                snapshots.push(self.build_snapshot(&spec, reading, now));
+        let merged_hid = merge_hid_readings(raw_readings);
+        let bt_snapshots = if include_bluetooth {
+            read_connected_bluetooth_devices(debug)
+        } else {
+            Vec::new()
+        };
+        let bt_live_keys: HashSet<(DeviceKind, String)> = bt_snapshots
+            .iter()
+            .filter(|snap| snap.is_live())
+            .map(|snap| (snap.kind, normalize_device_name(&snap.name)))
+            .collect();
+
+        let mut present_ids: HashSet<String> =
+            HashSet::with_capacity(merged_hid.len() + bt_snapshots.len());
+        let mut snapshots = Vec::with_capacity(merged_hid.len() + bt_snapshots.len());
+
+        for (logical_id, spec, reading) in merged_hid {
+            present_ids.insert(logical_id.clone());
+            let is_live = matches!(reading.status, ReadStatus::Online) && reading.percent.is_some();
+            if !is_live && is_superseded_by_live_bluetooth(&spec, &bt_live_keys) {
+                self.unresponsive.remove(&logical_id);
+                continue;
+            }
+            if self.record_hid_reading(&logical_id, &reading, now, sleep_hide_after_secs) {
+                snapshots.push(self.build_snapshot(&logical_id, &spec, reading, now));
             }
         }
 
-        if include_bluetooth {
-            for bt_snap in read_connected_bluetooth_devices(debug) {
-                present_ids.insert(bt_snap.id.clone());
-                self.unresponsive.remove(&bt_snap.id);
-                if let Some(pct) = bt_snap.reading.percent {
-                    self.last_good.insert(bt_snap.id.clone(), (pct, now));
-                }
-                snapshots.push(bt_snap);
+        for bt_snap in bt_snapshots {
+            present_ids.insert(bt_snap.id.clone());
+            self.unresponsive.remove(&bt_snap.id);
+            if let Some(pct) = bt_snap.reading.percent {
+                self.last_good.insert(bt_snap.id.clone(), (pct, now));
             }
+            snapshots.push(bt_snap);
         }
 
         self.prune_absent_devices(&present_ids);
@@ -163,18 +182,19 @@ impl MonitorEngine {
 
     fn build_snapshot(
         &self,
+        logical_id: &str,
         spec: &DeviceSpec,
         reading: BatteryReading,
         now: u64,
     ) -> DeviceSnapshot {
         let (last_good_percent, last_good_at) = self
             .last_good
-            .get(&spec.id)
+            .get(logical_id)
             .map(|&(pct, ts)| (Some(pct), Some(ts)))
             .unwrap_or((None, None));
 
         DeviceSnapshot {
-            id: spec.id.clone(),
+            id: logical_id.to_string(),
             name: spec.name.clone(),
             kind: spec.kind,
             vendor_id: spec.vendor_id,
@@ -233,10 +253,74 @@ impl MonitorEngine {
     }
 }
 
+fn reading_priority(reading: &BatteryReading) -> u8 {
+    match (&reading.status, reading.percent, reading.charge) {
+        (ReadStatus::Online, Some(_), ChargeState::Charging) => 6,
+        (ReadStatus::Online, Some(_), ChargeState::Full) => 5,
+        (ReadStatus::Online, Some(_), _) => 4,
+        (ReadStatus::Online, None, _) => 3,
+        (ReadStatus::Sleeping, _, _) => 2,
+        (ReadStatus::Disconnected, _, _) => 1,
+        (ReadStatus::Error(_), _, _) => 0,
+    }
+}
+
+fn merge_hid_readings(
+    raw_readings: Vec<(DeviceSpec, BatteryReading)>,
+) -> Vec<(String, DeviceSpec, BatteryReading)> {
+    let mut merged: Vec<(String, DeviceSpec, BatteryReading)> =
+        Vec::with_capacity(raw_readings.len());
+    let mut index_by_id: HashMap<String, usize> = HashMap::with_capacity(raw_readings.len());
+
+    for (spec, reading) in raw_readings {
+        let logical_id = spec.logical_id().to_string();
+        if let Some(&slot) = index_by_id.get(&logical_id) {
+            if reading_priority(&reading) > reading_priority(&merged[slot].2) {
+                merged[slot].1 = spec;
+                merged[slot].2 = reading;
+            }
+        } else {
+            index_by_id.insert(logical_id.clone(), merged.len());
+            merged.push((logical_id, spec, reading));
+        }
+    }
+
+    merged
+}
+
+fn normalize_device_name(name: &str) -> String {
+    name.trim().to_ascii_lowercase()
+}
+
+fn is_superseded_by_live_bluetooth(
+    spec: &DeviceSpec,
+    bt_live_keys: &HashSet<(DeviceKind, String)>,
+) -> bool {
+    bt_live_keys.contains(&(spec.kind, normalize_device_name(&spec.name)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::DeviceKind;
+
+    fn make_spec(id: &str, group: Option<&str>, name: &str, pid: u16) -> DeviceSpec {
+        DeviceSpec {
+            id: id.into(),
+            group: group.map(str::to_string),
+            name: name.into(),
+            kind: DeviceKind::Mouse,
+            vendor_id: 0x1532,
+            product_id: pid,
+            product_contains: None,
+            usage_page: Some(0x0001),
+            usage: Some(0x0002),
+            input_len: None,
+            output_len: None,
+            feature_len: Some(91),
+            protocol: "razer90".into(),
+            params: toml::Table::new(),
+        }
+    }
 
     fn make_snap(id: &str, percent: u8, charge: ChargeState) -> DeviceSnapshot {
         DeviceSnapshot {
@@ -358,5 +442,68 @@ mod tests {
         assert!(!engine.last_good.contains_key("dongle_a"));
         assert!(!engine.unresponsive.contains_key("dongle_a"));
         assert!(!engine.notified_tier.contains_key("dongle_a"));
+    }
+
+    #[test]
+    fn merges_wired_charging_and_sleeping_wireless_into_one_device() {
+        let wireless = make_spec(
+            "razer-basilisk-v3-pro-wireless",
+            Some("razer-basilisk-v3-pro"),
+            "Razer Basilisk V3 Pro",
+            0x00AB,
+        );
+        let wired = make_spec(
+            "razer-basilisk-v3-pro-wired",
+            Some("razer-basilisk-v3-pro"),
+            "Razer Basilisk V3 Pro",
+            0x00AA,
+        );
+        let merged = merge_hid_readings(vec![
+            (wireless, BatteryReading::sleeping("sleep")),
+            (wired, BatteryReading::online(16, ChargeState::Charging)),
+        ]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].0, "razer-basilisk-v3-pro");
+        assert_eq!(merged[0].1.product_id, 0x00AA);
+        assert_eq!(merged[0].2.percent, Some(16));
+        assert_eq!(merged[0].2.charge, ChargeState::Charging);
+    }
+
+    #[test]
+    fn prefers_charging_transport_when_both_transports_report_online() {
+        let wireless = make_spec(
+            "razer-basilisk-v3-pro-wireless",
+            Some("razer-basilisk-v3-pro"),
+            "Razer Basilisk V3 Pro",
+            0x00AB,
+        );
+        let wired = make_spec(
+            "razer-basilisk-v3-pro-wired",
+            Some("razer-basilisk-v3-pro"),
+            "Razer Basilisk V3 Pro",
+            0x00AA,
+        );
+        let merged = merge_hid_readings(vec![
+            (
+                wireless,
+                BatteryReading::online(27, ChargeState::Discharging),
+            ),
+            (wired, BatteryReading::online(27, ChargeState::Charging)),
+        ]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].1.product_id, 0x00AA);
+        assert_eq!(merged[0].2.charge, ChargeState::Charging);
+    }
+
+    #[test]
+    fn suppresses_sleeping_hid_duplicate_when_bluetooth_is_live() {
+        let spec = make_spec(
+            "razer-basilisk-v3-pro-wireless",
+            Some("razer-basilisk-v3-pro"),
+            "Razer Basilisk V3 Pro",
+            0x00AB,
+        );
+        let bt_live = HashSet::from([(DeviceKind::Mouse, "razer basilisk v3 pro".to_string())]);
+        assert!(is_superseded_by_live_bluetooth(&spec, &bt_live));
     }
 }
