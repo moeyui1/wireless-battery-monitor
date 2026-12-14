@@ -13,6 +13,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -41,10 +43,40 @@ jobs:
             "$exeHash  wireless-battery-monitor.exe"
             "$zipHash  $zip"
           ) | Set-Content -Path "SHA256SUMS.txt" -Encoding ascii
+      - name: Extract release notes from CHANGELOG.md
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $notes = ""
+          if (Test-Path "CHANGELOG.md") {
+            $lines = Get-Content -Path "CHANGELOG.md" -Encoding utf8
+            $capturing = $false
+            $buf = New-Object System.Collections.Generic.List[string]
+            foreach ($line in $lines) {
+              if ($line -match '^## \[([^\]]+)\]') {
+                if ($capturing) { break }
+                if ($Matches[1] -eq $tag) {
+                  $capturing = $true
+                  continue
+                }
+              } elseif ($capturing) {
+                $buf.Add($line)
+              }
+            }
+            $notes = ($buf -join "`n").Trim()
+          }
+          if ([string]::IsNullOrWhiteSpace($notes)) {
+            $notes = "Release $tag"
+          }
+          $prevTag = (git describe --tags --abbrev=0 "$tag^" 2>$null)
+          if ($prevTag) {
+            $notes = "$notes`n`n**Full Changelog**: https://github.com/${{ github.repository }}/compare/$prevTag...$tag"
+          }
+          Set-Content -Path "RELEASE_NOTES.md" -Value $notes -Encoding utf8
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          body_path: RELEASE_NOTES.md
           files: |
             target/release/wireless-battery-monitor.exe
             wireless-battery-monitor-${{ github.ref_name }}-windows-x86_64.zip

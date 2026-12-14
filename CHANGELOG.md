@@ -1,0 +1,67 @@
+# Changelog / 更新日志
+
+All notable changes to `wireless-battery-monitor` are documented in this file.
+
+## [v0.3.2] - 2026-12-14
+
+### 中文
+- **2.4G 休眠超时自动隐藏**：连续 15 分钟无响应（且至少经历 2 次轮询，防止系统休眠刚唤醒时误隐）的 2.4G 外设将自动从任务栏胶囊与主面板隐藏；设备唤醒恢复在线后立即重新显示。可在 `config.toml` 中通过 `sleep_hide_after_secs` 自定义秒数（设为 `0` 关闭）；`--once` 命令行诊断仍显示全部已匹配接收器。
+- **设备移除状态清理**：拔出 2.4G 接收器或断开蓝牙连接后，自动清理该设备的历史电量记忆、无响应状态与低电提醒记录。
+- **修复热插拔与全屏恢复重扫边界**：轮询进行中或全屏暂停期间触发的设备插拔不再丢失重扫；退出全屏以及系统休眠唤醒（`WM_POWERBROADCAST`）时自动补扫。
+- **打开主面板自动刷新过期状态**：点开主面板若距上次轮询超过 30 秒，会自动在后台重扫一次，减少蓝牙断开残留并让刚唤醒的 2.4G 外设及时出现。
+- **文档完善**：补充中英文 FAQ（涵盖远程桌面支持边界、无签名拦截说明与休眠自动隐藏机制），并新增 `CHANGELOG.md` 与 GitHub Release 自动发布日志提取。
+
+### English
+- **Auto-hide long-sleeping 2.4G devices**: 2.4G peripherals that stay unresponsive for 15 minutes (and at least 2 consecutive polls, avoiding false hiding immediately after PC wake) are automatically hidden from both the taskbar capsule and flyout, and reappear as soon as awakened. Configurable via `sleep_hide_after_secs` in `config.toml` (`0` to disable); `--once` still reports all matched receivers for diagnostics.
+- **State cleanup on device removal**: Unplugging a 2.4G receiver or disconnecting a Bluetooth device now prunes its cached last-good battery reading, unresponsive counter, and low-battery alert tier.
+- **Fix hotplug & fullscreen rescan gaps**: Queue pending rescans when a poll is already in flight, preserve rescan requests across fullscreen pause, catch up immediately when leaving fullscreen, and trigger a debounced rescan on Windows sleep/resume (`WM_POWERBROADCAST`).
+- **Stale refresh on flyout open**: Opening the flyout triggers a background rescan if the last poll was more than 30 seconds ago, clearing disconnected Bluetooth devices and picking up newly woken 2.4G peripherals right away.
+- **Documentation & Release automation**: Add bilingual FAQ (Remote Desktop scope, unsigned binary SmartScreen/Defender notes, sleep troubleshooting) and add `CHANGELOG.md` with automated GitHub Release notes extraction.
+
+## [v0.3.1] - 2026-12-14
+
+### 中文
+- **新应用图标与 PE 元数据内嵌**：重绘竖向无线电池 + 闪电图标，并以纯 Rust 方式在 `.exe` 中内嵌应用图标、`VS_VERSION_INFO` 与应用程序清单。
+- **降低安全软件误报风险**：开机自启改用系统启动文件夹 `.lnk` 快捷方式（移除注册表写入导入），放宽 Release 符号裁剪策略。
+- **低电提醒阈值调整**：默认低电量提醒及红条警示阈值由 `20%` 下调至 `15%`。
+- **无设备状态展示**：无已连接设备时在胶囊和主面板标题显示「无设备 / No devices」。
+
+### English
+- **New app icon & embedded PE metadata**: Redesigned vertical three-color wireless battery + lightning bolt icon and embedded icon, `VS_VERSION_INFO`, and app manifest directly into the Windows executable.
+- **Reduce antivirus false positives**: Switched autostart to a Startup Folder `.lnk` shortcut via COM (removing registry-write imports) and relaxed release binary stripping.
+- **Lower low-battery threshold**: Lowered default low-battery alert and red warning bar threshold from `20%` to `15%`.
+- **Empty state label**: Show localized `No devices` / `无设备` in both the capsule and flyout header when no devices are active.
+
+## [v0.3.0] - 2026-12-14
+
+### 中文
+- **任务栏电量胶囊（默认模式）**：新增原生 Win32 分层窗口任务栏胶囊，与托盘图标模式互斥；支持「托盘左侧 / 任务栏最左」两种位置预设、自适应 1~6 台设备单/双列布局、禁用手动误拖，并增强 Win10/11 DPI、自动隐藏与竖向任务栏兼容性。
+- **设备排序可配置**：支持按类别默认排序（鼠标 → 键盘 → 耳机 → 手柄 → 其他）或按低电量优先排序。
+- **界面精简**：常规在线不显示冗余状态字样，仅充电时显示「充电中」并在电量条末端绘制闪电图标；移除在线计数与单卡片时间戳，仅在标题显示 `>= 1 分钟` 的数据距今时长。
+
+### English
+- **Taskbar Battery Capsule (default mode)**: Added a layered Win32 taskbar battery capsule mutually exclusive with Tray Icon mode, supporting `TrayLeft` and `TaskbarLeft` anchor presets, adaptive 1–6 device layout, locked position (no accidental drag), and hardened Win10/11 DPI, auto-hide, and vertical taskbar fallback handling.
+- **Configurable device sorting**: Default category order (`Mouse → Keyboard → Headset → Gamepad → Other`) with toggleable `LowestBattery` sort mode.
+- **Minimal UI polish**: Hide redundant online text, show charging label + end-of-bar lightning bolt only while charging, remove online count badge & per-card timestamps, and display stale age (`>= 1 min`) in the header.
+
+## [v0.2.0] - 2026-12-13
+
+### 中文
+- **中英文双语界面**：支持自动跟随系统语言、English 与简体中文实时切换。
+- **打开面板自动检查更新**：点开主面板时通过系统 WinHTTP 轻量检查 GitHub Releases，支持手动确认、SHA-256 校验与原地安全替换升级。
+
+### English
+- **Bilingual UI**: Added live switching between `Auto`, `English`, and `简体中文`.
+- **On-open update check**: Lightweight WinHTTP GitHub Releases check when opening the flyout, with manual confirmation, SHA-256 verification, and atomic in-place `.exe` replacement.
+
+## [v0.1.0] - 2026-12-13
+
+### 中文
+- **首个开源版本**：轻量纯 Rust Windows 2.4G HID（`razer90`、`mchose_qhw`、`logitech_hidpp`、`generic_frame`）与只读 Windows 蓝牙 PnP 电量监控。
+- **原生 Win11 Acrylic 界面**：单托盘多设备电量图标 + 跟随 Windows 主题色与深浅色实时同步的毛玻璃弹出面板。
+- **声明式设备目录与低占用优化**：`devices/*.toml` 自动编译内嵌与本地热重载、HID 路径缓存、工作线程 EcoQoS、全屏暂停轮询与 5 分钟默认轮询间隔。
+
+### English
+- **Initial release**: Lightweight zero-runtime-dependency Rust battery monitor for Windows 2.4G HID peripherals (`razer90`, `mchose_qhw`, `logitech_hidpp`, `generic_frame`) and read-only Windows Bluetooth PnP battery levels.
+- **Native Win11 Acrylic UI**: Multi-bar tray icon and Fluent translucent flyout synced live with Windows light/dark theme and AccentPalette.
+- **Declarative device registry & efficiency**: Embedded `devices/*.toml` catalog with local live reload, cached HID paths, EcoQoS worker thread, fullscreen poll pause, and 5-minute default poll interval.
