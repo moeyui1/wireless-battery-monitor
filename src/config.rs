@@ -51,6 +51,8 @@ pub struct AppConfig {
     pub low_battery_threshold: u8,
     #[serde(default = "default_critical_threshold")]
     pub critical_battery_threshold: u8,
+    #[serde(default = "default_sleep_hide_after")]
+    pub sleep_hide_after_secs: u64,
 }
 
 fn default_poll_interval() -> u64 {
@@ -69,6 +71,10 @@ fn default_critical_threshold() -> u8 {
     10
 }
 
+fn default_sleep_hide_after() -> u64 {
+    900
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
@@ -83,6 +89,7 @@ impl Default for AppConfig {
             language: LanguagePref::Auto,
             low_battery_threshold: default_low_threshold(),
             critical_battery_threshold: default_critical_threshold(),
+            sleep_hide_after_secs: default_sleep_hide_after(),
         }
     }
 }
@@ -110,6 +117,9 @@ impl AppConfig {
         cfg.critical_battery_threshold = cfg
             .critical_battery_threshold
             .clamp(3, cfg.low_battery_threshold.saturating_sub(1).max(3));
+        if cfg.sleep_hide_after_secs > 0 {
+            cfg.sleep_hide_after_secs = cfg.sleep_hide_after_secs.clamp(60, 86_400);
+        }
         cfg
     }
 

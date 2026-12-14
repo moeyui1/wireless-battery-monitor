@@ -74,7 +74,13 @@ const TIMER_DEVICE_DEBOUNCE_ID: usize = 2;
 const TIMER_TEMP_TRAY_ID: usize = 3;
 const TIMER_PILL_SYNC_ID: usize = 4;
 const DBT_DEVNODES_CHANGED: usize = 0x0007;
+const DBT_DEVICEARRIVAL: usize = 0x8000;
+const DBT_DEVICEREMOVECOMPLETE: usize = 0x8004;
+const WM_POWERBROADCAST: u32 = 0x0218;
+const PBT_APMRESUMESUSPEND: usize = 0x0007;
+const PBT_APMRESUMEAUTOMATIC: usize = 0x0012;
 const WM_DWMCOLORIZATIONCOLORCHANGED: u32 = 0x0320;
+const FLYOUT_STALE_REFRESH_SECS: u64 = 30;
 
 enum WorkerCmd {
     Poll {
@@ -82,6 +88,7 @@ enum WorkerCmd {
         critical_threshold: u8,
         rescan_devices: bool,
         include_bluetooth: bool,
+        sleep_hide_after_secs: u64,
     },
     ReloadRegistry(DeviceRegistry),
     Shutdown,
@@ -106,11 +113,15 @@ struct AppController {
     shared: Arc<Mutex<SharedPollResult>>,
     worker_tx: mpsc::Sender<WorkerCmd>,
     is_refreshing: bool,
+    pending_poll: bool,
+    pending_rescan: bool,
     snapshots: Vec<DeviceSnapshot>,
     msg_taskbar_created: u32,
     msg_activate: u32,
     initial_trim_done: bool,
     missed_poll_while_paused: bool,
+    missed_rescan_while_paused: bool,
+    last_poll_completed_at: Option<Instant>,
     available_update: Option<ReleaseInfo>,
     update_check_in_flight: bool,
     update_apply_in_flight: bool,
@@ -198,6 +209,8 @@ impl AppController {
 
     fn trigger_poll(&mut self, rescan_devices: bool) {
         if self.is_refreshing {
+            self.pending_poll = true;
+            self.pending_rescan |= rescan_devices;
             return;
         }
         self.is_refreshing = true;
@@ -207,7 +220,27 @@ impl AppController {
             critical_threshold: self.config.critical_battery_threshold,
             rescan_devices,
             include_bluetooth: self.config.monitor_bluetooth,
+            sleep_hide_after_secs: self.config.sleep_hide_after_secs,
         });
+    }
+
+    fn refresh_on_flyout_open(&mut self) {
+        if self.missed_poll_while_paused {
+            let rescan = self.missed_rescan_while_paused;
+            self.missed_poll_while_paused = false;
+            self.missed_rescan_while_paused = false;
+            self.trigger_poll(rescan);
+            return;
+        }
+        if self.is_refreshing {
+            return;
+        }
+        let is_stale = self
+            .last_poll_completed_at
+            .is_none_or(|ts| ts.elapsed().as_secs() >= FLYOUT_STALE_REFRESH_SECS);
+        if is_stale {
+            self.trigger_poll(true);
+        }
     }
 
     fn set_poll_interval(&mut self, secs: u64) {
@@ -440,10 +473,7 @@ impl AppController {
             self.flyout.update(self.build_view_model());
             self.flyout
                 .show_near(anchor.or_else(|| self.tray.anchor_rect()));
-            if self.missed_poll_while_paused {
-                self.missed_poll_while_paused = false;
-                self.trigger_poll(false);
-            }
+            self.refresh_on_flyout_open();
             self.trigger_update_check(false);
         }
     }
@@ -452,10 +482,7 @@ impl AppController {
         self.flyout.update(self.build_view_model());
         let anchor = self.pill.anchor_rect().or_else(|| self.tray.anchor_rect());
         self.flyout.show_near(anchor);
-        if self.missed_poll_while_paused {
-            self.missed_poll_while_paused = false;
-            self.trigger_poll(false);
-        }
+        self.refresh_on_flyout_open();
         self.trigger_update_check(false);
     }
 
@@ -524,6 +551,7 @@ impl AppController {
 
     fn on_poll_done(&mut self) {
         self.is_refreshing = false;
+        self.last_poll_completed_at = Some(Instant::now());
         let (mut snapshots, alerts) = {
             let mut guard = self.shared.lock().unwrap_or_else(|e| e.into_inner());
             (guard.snapshots.clone(), std::mem::take(&mut guard.alerts))
@@ -546,6 +574,13 @@ impl AppController {
                 let body = lang.notify_low_body(&alert.device_name, alert.percent);
                 self.show_notification(title, &body, alert.critical);
             }
+        }
+        if self.pending_poll {
+            let rescan = self.pending_rescan;
+            self.pending_poll = false;
+            self.pending_rescan = false;
+            self.trigger_poll(rescan);
+            return;
         }
         if !self.initial_trim_done && !self.flyout.is_visible() {
             self.initial_trim_done = true;
@@ -649,9 +684,14 @@ pub fn run_tray_app(debug: bool) -> Result<(), String> {
                         critical_threshold,
                         rescan_devices,
                         include_bluetooth,
+                        sleep_hide_after_secs,
                     } => {
-                        let snapshots =
-                            engine.poll_with_options(debug, rescan_devices, include_bluetooth);
+                        let snapshots = engine.poll_with_options(
+                            debug,
+                            rescan_devices,
+                            include_bluetooth,
+                            sleep_hide_after_secs,
+                        );
                         let alerts =
                             engine.evaluate_alerts(&snapshots, low_threshold, critical_threshold);
                         {
@@ -706,11 +746,15 @@ pub fn run_tray_app(debug: bool) -> Result<(), String> {
         shared,
         worker_tx: worker_tx.clone(),
         is_refreshing: false,
+        pending_poll: false,
+        pending_rescan: false,
         snapshots: Vec::new(),
         msg_taskbar_created,
         msg_activate,
         initial_trim_done: false,
         missed_poll_while_paused: false,
+        missed_rescan_while_paused: false,
+        last_poll_completed_at: None,
         available_update: None,
         update_check_in_flight: false,
         update_apply_in_flight: false,
@@ -723,7 +767,6 @@ pub fn run_tray_app(debug: bool) -> Result<(), String> {
             GWLP_USERDATA,
             (&mut *controller as *mut AppController) as isize,
         );
-        SetTimer(hwnd, TIMER_POLL_ID, poll_ms, None);
     }
     CONTROLLER_HWND_GLOBAL.store(hwnd as usize, Ordering::Relaxed);
     let fg_hook: HWINEVENTHOOK = unsafe {
@@ -740,6 +783,9 @@ pub fn run_tray_app(debug: bool) -> Result<(), String> {
     controller.reattach_taskbar_hook();
 
     controller.trigger_poll(true);
+    unsafe {
+        SetTimer(hwnd, TIMER_POLL_ID, poll_ms, None);
+    }
 
     unsafe {
         let mut msg: MSG = zeroed();
@@ -878,6 +924,14 @@ unsafe extern "system" fn controller_wndproc(
         WM_APP_FOREGROUND_CHANGED => {
             let status = ctrl.pill.sync(false);
             ctrl.reconcile_pill_status(status);
+            if ctrl.missed_poll_while_paused
+                && !should_pause_scheduled_poll(ctrl.config.pause_on_fullscreen)
+            {
+                let rescan = ctrl.missed_rescan_while_paused;
+                ctrl.missed_poll_while_paused = false;
+                ctrl.missed_rescan_while_paused = false;
+                ctrl.trigger_poll(rescan);
+            }
             0
         }
         WM_APP_TASKBAR_MOVED => {
@@ -923,14 +977,19 @@ unsafe extern "system" fn controller_wndproc(
                 if should_pause_scheduled_poll(ctrl.config.pause_on_fullscreen) {
                     ctrl.missed_poll_while_paused = true;
                 } else {
+                    let rescan = ctrl.missed_rescan_while_paused;
                     ctrl.missed_poll_while_paused = false;
-                    ctrl.trigger_poll(false);
+                    ctrl.missed_rescan_while_paused = false;
+                    ctrl.trigger_poll(rescan);
                 }
             } else if wparam == TIMER_DEVICE_DEBOUNCE_ID {
                 KillTimer(hwnd, TIMER_DEVICE_DEBOUNCE_ID);
                 if should_pause_scheduled_poll(ctrl.config.pause_on_fullscreen) {
                     ctrl.missed_poll_while_paused = true;
+                    ctrl.missed_rescan_while_paused = true;
                 } else {
+                    ctrl.missed_poll_while_paused = false;
+                    ctrl.missed_rescan_while_paused = false;
                     ctrl.trigger_poll(true);
                 }
             } else if wparam == TIMER_TEMP_TRAY_ID {
@@ -944,10 +1003,19 @@ unsafe extern "system" fn controller_wndproc(
             0
         }
         WM_DEVICECHANGE => {
-            if wparam == DBT_DEVNODES_CHANGED {
+            if matches!(
+                wparam,
+                DBT_DEVNODES_CHANGED | DBT_DEVICEARRIVAL | DBT_DEVICEREMOVECOMPLETE
+            ) {
                 SetTimer(hwnd, TIMER_DEVICE_DEBOUNCE_ID, 1200, None);
             }
             0
+        }
+        WM_POWERBROADCAST => {
+            if matches!(wparam, PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND) {
+                SetTimer(hwnd, TIMER_DEVICE_DEBOUNCE_ID, 2500, None);
+            }
+            1
         }
         WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED | WM_DISPLAYCHANGE => {
             let status = ctrl.pill.sync(true);

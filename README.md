@@ -110,7 +110,7 @@ No. Remote desktop sessions only forward virtual mouse/keyboard input events —
 Because the release binary is not yet Authenticode code-signed. Every release is built transparently from source by GitHub Actions (`.github/workflows/release.yml`) and published with `SHA256SUMS.txt`. You can also verify and build it yourself with `cargo build --release`.
 
 **Q: Why is my 2.4G or Bluetooth device missing or showing as sleeping?**
-- Move/press a key to wake sleeping 2.4G peripherals and click Refresh.
+- 2.4G peripherals that stay powered off or unresponsive for 15 minutes are automatically hidden from the capsule and flyout, and reappear once awakened (move/press a key and open the panel or click Refresh; configurable via `sleep_hide_after_secs` in `config.toml`, `0` to disable).
 - Bluetooth devices appear automatically only while connected and when Windows **Settings → Bluetooth & devices** reports their battery level.
 - For unadapted 2.4G models, run `.\wireless-battery-monitor.exe --scan | Out-Host` and see [docs/ADDING_DEVICES.md](docs/ADDING_DEVICES.md).
 

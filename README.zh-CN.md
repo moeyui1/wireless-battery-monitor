@@ -110,7 +110,7 @@ src/
 开源单文件目前尚未购买商业代码签名证书，新版本哈希缺乏微软信誉容易触发提示。所有 Release 均由本仓库 GitHub Actions（`.github/workflows/release.yml`）从公开源码透明构建并附带 `SHA256SUMS.txt`；你也可以随时使用 `cargo build --release` 自行编译。
 
 **Q：为什么某台 2.4G 或蓝牙设备没有显示，或显示「休眠或关机」？**
-- 2.4G 外设进入深度休眠时接收器不会返回实时电量，动一下鼠标或按一下键盘再点刷新即可。
+- 2.4G 外设进入深度休眠或关机后接收器不会返回实时电量；连续 15 分钟无响应会自动从胶囊和主面板隐藏，唤醒后（动一下鼠标/按一下键盘，点开面板或手动刷新）自动重新出现（可在 `config.toml` 中通过 `sleep_hide_after_secs` 调整秒数，设为 `0` 关闭）。
 - 蓝牙外设仅在当前已连接、且 Windows「设置 → 蓝牙和其他设备」本身能显示电量时自动出现。
 - 若你的 2.4G 型号尚未内置，请运行 `.\wireless-battery-monitor.exe --scan | Out-Host` 并参考 [docs/ADDING_DEVICES.zh-CN.md](docs/ADDING_DEVICES.zh-CN.md) 适配。
 
