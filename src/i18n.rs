@@ -55,8 +55,21 @@ impl Lang {
 
     pub fn empty_hint(self) -> &'static str {
         match self {
-            Self::Zh => "可运行 --scan 查看本机 HID 并在 devices.local.toml 中添加",
-            Self::En => "Run --scan to inspect HID devices & add to devices.local.toml",
+            Self::Zh => "在程序目录打开 PowerShell / 终端，运行以下命令查看本机 HID，再按文档添加到 devices.local.toml：",
+            Self::En => "Open PowerShell / Terminal in the app folder, run the command below to inspect HID devices, then add to devices.local.toml:",
+        }
+    }
+
+    pub fn empty_scan_command(self) -> &'static str {
+        ".\\wireless-battery-monitor.exe --scan | Out-Host"
+    }
+
+    pub fn empty_copy_hint(self, copied: bool) -> &'static str {
+        match (self, copied) {
+            (Self::Zh, true) => "已复制命令，可直接在终端粘贴运行",
+            (Self::Zh, false) => "点击上方命令复制",
+            (Self::En, true) => "Copied — paste into PowerShell / Terminal",
+            (Self::En, false) => "Click command to copy",
         }
     }
 

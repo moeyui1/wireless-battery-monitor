@@ -17,8 +17,8 @@ use windows_sys::Win32::Graphics::GdiPlus::{
     GdiplusStartupInput, GpBitmap, GpBrush, GpFont, GpFontFamily, GpGraphics, GpImage, GpPath,
     GpPen, GpSolidFill, GpStringFormat, LineCapRound, PixelOffsetModeHighQuality, RectF,
     SmoothingModeAntiAlias, StringAlignmentCenter, StringAlignmentFar, StringAlignmentNear,
-    StringFormatFlagsNoWrap, StringTrimmingEllipsisCharacter, TextRenderingHintAntiAliasGridFit,
-    UnitPixel,
+    StringFormatFlagsNoWrap, StringTrimmingEllipsisCharacter, StringTrimmingWord,
+    TextRenderingHintAntiAliasGridFit, UnitPixel,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::HICON;
 
@@ -226,6 +226,32 @@ impl Canvas {
         align_h: HAlign,
         argb: u32,
     ) {
+        self.draw_text_inner(text, rect, size_px, bold, align_h, argb, false);
+    }
+
+    pub fn draw_text_wrapped(
+        &self,
+        text: &str,
+        rect: BoxRect,
+        size_px: f32,
+        bold: bool,
+        align_h: HAlign,
+        argb: u32,
+    ) {
+        self.draw_text_inner(text, rect, size_px, bold, align_h, argb, true);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_text_inner(
+        &self,
+        text: &str,
+        rect: BoxRect,
+        size_px: f32,
+        bold: bool,
+        align_h: HAlign,
+        argb: u32,
+        wrap: bool,
+    ) {
         let wide_text: Vec<u16> = OsStr::new(text).encode_wide().collect();
         if wide_text.is_empty() {
             return;
@@ -245,8 +271,12 @@ impl Canvas {
             {
                 let mut format: *mut GpStringFormat = null_mut();
                 if GdipCreateStringFormat(0, 0, &mut format) == 0 && !format.is_null() {
-                    GdipSetStringFormatFlags(format, StringFormatFlagsNoWrap);
-                    GdipSetStringFormatTrimming(format, StringTrimmingEllipsisCharacter);
+                    if wrap {
+                        GdipSetStringFormatTrimming(format, StringTrimmingWord);
+                    } else {
+                        GdipSetStringFormatFlags(format, StringFormatFlagsNoWrap);
+                        GdipSetStringFormatTrimming(format, StringTrimmingEllipsisCharacter);
+                    }
                     GdipSetStringFormatAlign(
                         format,
                         match align_h {
@@ -255,7 +285,14 @@ impl Canvas {
                             HAlign::Right => StringAlignmentFar,
                         },
                     );
-                    GdipSetStringFormatLineAlign(format, StringAlignmentCenter);
+                    GdipSetStringFormatLineAlign(
+                        format,
+                        if wrap {
+                            StringAlignmentNear
+                        } else {
+                            StringAlignmentCenter
+                        },
+                    );
 
                     let mut brush: *mut GpSolidFill = null_mut();
                     if GdipCreateSolidFill(argb, &mut brush) == 0 && !brush.is_null() {

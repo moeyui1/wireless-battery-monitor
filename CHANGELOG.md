@@ -2,6 +2,20 @@
 
 All notable changes to `wireless-battery-monitor` are documented in this file.
 
+## [v0.3.4] - 2026-12-15
+
+### 中文
+- **修复任务栏胶囊遮挡右键菜单（#1）**：胶囊 Z-order 改为精准插入在 `Shell_TrayWnd` 正上方（`GW_HWNDPREV`），不再无条件抢占 `HWND_TOPMOST` 盖住本应用或系统任务栏右键菜单；右键胶囊弹出的菜单也改为对齐胶囊顶部展开。
+- **修复空设备提示截断并新增 `--scan` 一键复制（#1）**：为 GDI+ 新增自动换行绘制，空状态卡片完整展示 PowerShell / 终端运行指引及 `.\wireless-battery-monitor.exe --scan | Out-Host` 命令框，支持点击一键复制到剪贴板。
+- **新增罗技 Unifying / Bolt / Nano 多槽位支持（#2）**：升级 `logitech_hidpp` 驱动支持 `046D:C52B`（Unifying，覆盖 M590 等）、`046D:C548`（Logi Bolt）与 `046D:C534`/`C52F`（Nano）接收器的 1~6 槽位动态探测、自动读取真实设备名称与类别（`0x0005`）、`unit_id` 去重（`0x0003`）、Short 集合快速错误识别与 HID++ 1.0 兼容。
+- **新增 ROYUAN / ROYALAXE R108 协议支持（#2）**：新增只读 `rongyuan_f7` 协议驱动（65 字节 Feature Report `0xF7` 状态查询 + 有线 `0x82` 回退）并内置 `ROYALAXE R108`（`3151:4007`）配置。
+
+### English
+- **Fix taskbar capsule covering right-click menus (#1)**: Position the capsule immediately above `Shell_TrayWnd` using `GW_HWNDPREV` instead of unconditionally promoting it to `HWND_TOPMOST`, preventing it from occluding app or Windows taskbar context menus; anchor capsule right-click menus cleanly to the top edge of the capsule.
+- **Fix truncated empty-state hint & add one-click `--scan` copy (#1)**: Added multi-line word-wrapped GDI+ text rendering so the empty-state card clearly explains how to run `.\wireless-battery-monitor.exe --scan | Out-Host` in PowerShell/Terminal, with a clickable command box that copies directly to the clipboard.
+- **Add Logitech Unifying / Bolt / Nano multi-slot receiver support (#2)**: Extended `logitech_hidpp` with 1–6 slot probing for `046D:C52B` (Unifying, including M590), `046D:C548` (Logi Bolt), and `046D:C534`/`C52F` (Nano), including automatic `0x0005` name/kind discovery, `0x0003` unit-ID deduplication, sibling Short (`U=0x0001`) fast error handling, and HID++ 1.0 fallback.
+- **Add ROYUAN / ROYALAXE R108 support (#2)**: Added read-only `rongyuan_f7` driver (65-byte Feature Report `0xF7` status query with wired `0x82` fallback) and built-in `ROYALAXE R108` (`3151:4007`) catalog entry.
+
 ## [v0.3.3] - 2026-12-14
 
 ### 中文

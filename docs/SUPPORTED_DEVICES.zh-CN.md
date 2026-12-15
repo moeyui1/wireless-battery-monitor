@@ -47,13 +47,22 @@ Windows 10/11 原生会读取标准 **BLE GATT Battery Service（`0x180F`）** �
 | MCHOSE G98 V3（2.4G） | 键盘 | `3837:1015` | `UP=0xFF80 U=0x0001 in=64 out=64`, `"G98 V3"` | `mchose_qhw` | 电量、充电/充满、休眠、XOR 校验 | 🧪 协议已验证 |
 | MCHOSE X9（2.4G） | 耳机 | `3837:6045` | `UP=0xFF90 U=0x0001 in=64 out=64`, `"MCHOSE X9"` | `generic_frame` | 电量、充电/充满、休眠 | 🧪 协议已验证 |
 
-### Logitech 罗技 LIGHTSPEED（`devices/logitech.toml`）
+### Logitech 罗技 LIGHTSPEED / Unifying / Bolt / Nano（`devices/logitech.toml`）
 
 | 型号 | 类型 | VID:PID | 接口匹配条件 | 协议族 | 支持能力 | 状态 |
 |---|---|---|---|---|---|---|
 | Logitech LIGHTSPEED（`C547`，如 GPW2 / Superlight） | 鼠标 | `046D:C547` | `UP=0xFF00 U=0x0002 in=20 out=20` | `logitech_hidpp` | HID++ 2.0（`0x1004`/`0x1000`/`0x1001`）、充电、休眠 | 🧪 协议已验证 |
 | Logitech G304 / G305（`C53F`） | 鼠标 | `046D:C53F` | `UP=0xFF00 U=0x0002 in=20 out=20` | `logitech_hidpp` | HID++ 2.0 电压换算（碱性 5 号电池曲线）、休眠 | 🧪 协议已验证 |
 | Logitech G Pro Wireless（`C539`） | 鼠标 | `046D:C539` | `UP=0xFF00 U=0x0002 in=20 out=20` | `logitech_hidpp` | HID++ 2.0（`0x1004`/`0x1000`/`0x1001`）、充电、休眠 | 🧪 协议已验证 |
+| Logitech Unifying 优联接收器（`C52B`，如 M590 / MX 系列） | 自动识别（鼠标/键盘） | `046D:C52B` | `UP=0xFF00 U=0x0002 in=20 out=20`（配合 Short `U=0x0001`） | `logitech_hidpp` | 1~6 多槽位自动探测、真实名称/类型（`0x0005`）、HID++ 2.0 & 1.0 | 🧪 协议已验证 |
+| Logi Bolt 接收器（`C548`） | 自动识别（鼠标/键盘） | `046D:C548` | `UP=0xFF00 U=0x0002 in=20 out=20`（配合 Short `U=0x0001`） | `logitech_hidpp` | 1~6 多槽位自动探测、真实名称/类型（`0x0005`）、HID++ 2.0 | 🧪 协议已验证 |
+| Logitech Nano 接收器（`C534` / `C52F`） | 自动识别（鼠标/键盘） | `046D:C534`、`046D:C52F` | `UP=0xFF00 U=0x0002 in=20 out=20`（配合 Short `U=0x0001`） | `logitech_hidpp` | 多槽位自动探测、真实名称/类型（`0x0005`）、HID++ 2.0 & 1.0 | 🧪 协议已验证 |
+
+### ROYUAN / ROYALAXE 御斧（`devices/royuan.toml`）
+
+| 型号 | 类型 | VID:PID | 接口匹配条件 | 协议族 | 支持能力 | 状态 |
+|---|---|---|---|---|---|---|
+| ROYALAXE R108（2.4G / 有线） | 键盘 | `3151:4007` | `UP=0xFFFF U=0x0002 feat=65`, `"ROYALAXE R108"` | `rongyuan_f7` | 电量、休眠（`0xF7` 接收器查询 + 有线 `0x82` 回退） | 🧪 协议已验证 |
 
 ---
 

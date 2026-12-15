@@ -48,6 +48,7 @@ pub struct DeviceRegistry {
 pub struct MatchedDevice {
     pub spec: DeviceSpec,
     pub interface: HidInterfaceInfo,
+    pub aux_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -174,14 +175,72 @@ impl DeviceRegistry {
         let mut matched = Vec::new();
         for spec in &self.specs {
             if let Some(iface) = interfaces.iter().find(|item| spec.matches(item)) {
+                let aux_path = if spec.protocol == "logitech_hidpp" {
+                    find_logitech_short_sibling(iface, interfaces)
+                } else {
+                    None
+                };
                 matched.push(MatchedDevice {
                     spec: spec.clone(),
                     interface: iface.clone(),
+                    aux_path,
                 });
             }
         }
         matched
     }
+}
+
+fn find_logitech_short_sibling(
+    primary: &HidInterfaceInfo,
+    interfaces: &[HidInterfaceInfo],
+) -> Option<String> {
+    let primary_key = hid_physical_prefix(&primary.path);
+    let mut fallback: Option<String> = None;
+    for candidate in interfaces {
+        if candidate.vendor_id != primary.vendor_id
+            || candidate.product_id != primary.product_id
+            || candidate.usage_page != 0xFF00
+            || candidate.usage != 0x0001
+            || candidate.input_len != 7
+            || candidate.output_len != 7
+        {
+            continue;
+        }
+        if !primary_key.is_empty() && hid_physical_prefix(&candidate.path) == primary_key {
+            return Some(candidate.path.clone());
+        }
+        if fallback.is_none() {
+            fallback = Some(candidate.path.clone());
+        }
+    }
+    fallback
+}
+
+fn hid_physical_prefix(path: &str) -> String {
+    let lower = path.to_ascii_lowercase();
+    let Some(first_hash) = lower.find('#') else {
+        return String::new();
+    };
+    let rest = &lower[first_hash + 1..];
+    let Some(second_rel) = rest.find('#') else {
+        return String::new();
+    };
+    let second_hash = first_hash + 1 + second_rel;
+    let tail = &lower[second_hash + 1..];
+    let Some(third_rel) = tail.find('#') else {
+        return String::new();
+    };
+    let mut hw_part = lower[first_hash + 1..second_hash].to_string();
+    if let Some(col_idx) = hw_part.find("&col") {
+        let remove_end = (col_idx + 6).min(hw_part.len());
+        hw_part.replace_range(col_idx..remove_end, "");
+    }
+    let mut inst_part = tail[..third_rel].to_string();
+    if let Some(amp_idx) = inst_part.rfind('&') {
+        inst_part.truncate(amp_idx);
+    }
+    format!("{hw_part}#{inst_part}")
 }
 
 fn validate_file_specs(

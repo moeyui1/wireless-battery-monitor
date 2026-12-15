@@ -109,6 +109,7 @@ struct AppController {
     pill: TaskbarPillWindow,
     taskbar_loc_hook: HWINEVENTHOOK,
     tray_fallback_active: bool,
+    context_menu_open: bool,
     config: AppConfig,
     shared: Arc<Mutex<SharedPollResult>>,
     worker_tx: mpsc::Sender<WorkerCmd>,
@@ -486,18 +487,21 @@ impl AppController {
         self.trigger_update_check(false);
     }
 
-    fn show_context_menu(&mut self) {
+    fn show_context_menu(&mut self, anchor_top_y: Option<i32>) {
         self.flyout.hide();
         let avail_tag = self
             .available_update
             .as_ref()
             .map(|info| info.tag_name.as_str());
+        self.context_menu_open = true;
         let cmd = self.tray.show_context_menu(
             &self.config,
             autostart::is_enabled(),
             self.lang(),
             avail_tag,
+            anchor_top_y,
         );
+        self.context_menu_open = false;
         match cmd {
             CMD_OPEN_FLYOUT => self.open_flyout(),
             CMD_REFRESH_NOW => self.trigger_poll(true),
@@ -742,6 +746,7 @@ pub fn run_tray_app(debug: bool) -> Result<(), String> {
         pill,
         taskbar_loc_hook: null_mut(),
         tray_fallback_active: false,
+        context_menu_open: false,
         config,
         shared,
         worker_tx: worker_tx.clone(),
@@ -907,7 +912,7 @@ unsafe extern "system" fn controller_wndproc(
             let event = (lparam & 0xFFFF) as u32;
             match event {
                 WM_LBUTTONUP => ctrl.toggle_flyout(None),
-                WM_RBUTTONUP | WM_CONTEXTMENU => ctrl.show_context_menu(),
+                WM_RBUTTONUP | WM_CONTEXTMENU => ctrl.show_context_menu(None),
                 _ => {}
             }
             0
@@ -918,12 +923,15 @@ unsafe extern "system" fn controller_wndproc(
             0
         }
         WM_APP_PILL_RCLICK => {
-            ctrl.show_context_menu();
+            let anchor_top = ctrl.pill.anchor_rect().map(|rect| rect.top);
+            ctrl.show_context_menu(anchor_top);
             0
         }
         WM_APP_FOREGROUND_CHANGED => {
-            let status = ctrl.pill.sync(false);
-            ctrl.reconcile_pill_status(status);
+            if !ctrl.context_menu_open {
+                let status = ctrl.pill.sync(false);
+                ctrl.reconcile_pill_status(status);
+            }
             if ctrl.missed_poll_while_paused
                 && !should_pause_scheduled_poll(ctrl.config.pause_on_fullscreen)
             {
@@ -972,8 +980,10 @@ unsafe extern "system" fn controller_wndproc(
         }
         WM_TIMER => {
             if wparam == TIMER_POLL_ID {
-                let status = ctrl.pill.sync(false);
-                ctrl.reconcile_pill_status(status);
+                if !ctrl.context_menu_open {
+                    let status = ctrl.pill.sync(false);
+                    ctrl.reconcile_pill_status(status);
+                }
                 if should_pause_scheduled_poll(ctrl.config.pause_on_fullscreen) {
                     ctrl.missed_poll_while_paused = true;
                 } else {
@@ -997,8 +1007,10 @@ unsafe extern "system" fn controller_wndproc(
                 ctrl.tray.cleanup_ephemeral();
             } else if wparam == TIMER_PILL_SYNC_ID {
                 KillTimer(hwnd, TIMER_PILL_SYNC_ID);
-                let status = ctrl.pill.sync(false);
-                ctrl.reconcile_pill_status(status);
+                if !ctrl.context_menu_open {
+                    let status = ctrl.pill.sync(false);
+                    ctrl.reconcile_pill_status(status);
+                }
             }
             0
         }

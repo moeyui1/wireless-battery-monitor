@@ -18,6 +18,70 @@ device_index = 1
 chemistry = "liion"
 
 [[devices]]
+id = "logitech-unifying-c52b"
+name = "Logitech Unifying"
+kind = "mouse"
+vendor_id = 0x046D
+product_id = 0xC52B
+usage_page = 0xFF00
+usage = 0x0002
+input_len = 20
+output_len = 20
+protocol = "logitech_hidpp"
+
+[devices.params]
+max_slots = 6
+chemistry = "alkaline"
+
+[[devices]]
+id = "logitech-bolt-c548"
+name = "Logi Bolt"
+kind = "mouse"
+vendor_id = 0x046D
+product_id = 0xC548
+usage_page = 0xFF00
+usage = 0x0002
+input_len = 20
+output_len = 20
+protocol = "logitech_hidpp"
+
+[devices.params]
+max_slots = 6
+chemistry = "alkaline"
+
+[[devices]]
+id = "logitech-nano-c534"
+name = "Logitech Nano"
+kind = "mouse"
+vendor_id = 0x046D
+product_id = 0xC534
+usage_page = 0xFF00
+usage = 0x0002
+input_len = 20
+output_len = 20
+protocol = "logitech_hidpp"
+
+[devices.params]
+max_slots = 6
+chemistry = "alkaline"
+
+[[devices]]
+id = "logitech-nano-c52f"
+name = "Logitech Nano"
+kind = "mouse"
+vendor_id = 0x046D
+product_id = 0xC52F
+usage_page = 0xFF00
+usage = 0x0002
+input_len = 20
+output_len = 20
+protocol = "logitech_hidpp"
+
+[devices.params]
+max_slots = 2
+chemistry = "alkaline"
+
+[[devices]]
 id = "logitech-lightspeed-c53f"
 name = "Logitech G304 / G305"
 kind = "mouse"

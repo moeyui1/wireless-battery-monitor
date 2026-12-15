@@ -31,12 +31,12 @@ use windows_sys::Win32::UI::Shell::{
     QUNS_RUNNING_D3D_FULL_SCREEN,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowExW, FindWindowW, GetWindowLongPtrW,
-    GetWindowRect, IsWindowVisible, LoadCursorW, PostMessageW, RegisterClassExW, SetCursor,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, UpdateLayeredWindow, GWLP_USERDATA, HWND_TOPMOST,
-    IDC_ARROW, IDC_HAND, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE,
-    ULW_ALPHA, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_SETCURSOR, WNDCLASSEXW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowExW, FindWindowW, GetWindow,
+    GetWindowLongPtrW, GetWindowRect, IsWindowVisible, LoadCursorW, PostMessageW, RegisterClassExW,
+    SetCursor, SetWindowLongPtrW, SetWindowPos, ShowWindow, UpdateLayeredWindow, GWLP_USERDATA,
+    GW_HWNDPREV, HWND_TOPMOST, IDC_ARROW, IDC_HAND, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_SETCURSOR,
+    WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 pub const WM_APP_PILL_CLICK: u32 = 0x8000 + 31;
@@ -207,21 +207,22 @@ unsafe fn sync_pill_inner(hwnd: HWND, state: &mut PillState, force_redraw: bool)
         return PillStatus::HiddenTemporarily;
     }
 
-    let (rect, scale) = match compute_taskbar_pill_rect(state.anchor, state.snapshots.len()) {
-        TaskbarPlacement::Ready(r, sc) => (r, sc),
-        TaskbarPlacement::TemporarilyHidden => {
-            if IsWindowVisible(hwnd) != 0 {
-                ShowWindow(hwnd, SW_HIDE);
+    let (rect, scale, tray_wnd) =
+        match compute_taskbar_pill_rect(state.anchor, state.snapshots.len()) {
+            TaskbarPlacement::Ready(rect, scale, tray_wnd) => (rect, scale, tray_wnd),
+            TaskbarPlacement::TemporarilyHidden => {
+                if IsWindowVisible(hwnd) != 0 {
+                    ShowWindow(hwnd, SW_HIDE);
+                }
+                return PillStatus::HiddenTemporarily;
             }
-            return PillStatus::HiddenTemporarily;
-        }
-        TaskbarPlacement::Unsupported => {
-            if IsWindowVisible(hwnd) != 0 {
-                ShowWindow(hwnd, SW_HIDE);
+            TaskbarPlacement::Unsupported => {
+                if IsWindowVisible(hwnd) != 0 {
+                    ShowWindow(hwnd, SW_HIDE);
+                }
+                return PillStatus::UnsupportedTaskbar;
             }
-            return PillStatus::UnsupportedTaskbar;
-        }
-    };
+        };
 
     let light_taskbar = is_taskbar_light_theme();
     let rect_changed = rect.left != state.last_rect.left
@@ -246,20 +247,33 @@ unsafe fn sync_pill_inner(hwnd: HWND, state: &mut PillState, force_redraw: bool)
     if was_hidden {
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     }
+    place_pill_above_taskbar(hwnd, tray_wnd);
+    PillStatus::Visible
+}
+
+unsafe fn place_pill_above_taskbar(pill_hwnd: HWND, tray_wnd: HWND) {
+    let prev_wnd = GetWindow(tray_wnd, GW_HWNDPREV);
+    if prev_wnd == pill_hwnd {
+        return;
+    }
+    let insert_after = if prev_wnd.is_null() {
+        HWND_TOPMOST
+    } else {
+        prev_wnd
+    };
     SetWindowPos(
-        hwnd,
-        HWND_TOPMOST,
+        pill_hwnd,
+        insert_after,
         0,
         0,
         0,
         0,
         SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
     );
-    PillStatus::Visible
 }
 
 enum TaskbarPlacement {
-    Ready(RECT, f32),
+    Ready(RECT, f32, HWND),
     TemporarilyHidden,
     Unsupported,
 }
@@ -367,6 +381,7 @@ unsafe fn compute_taskbar_pill_rect(
             bottom: y + h_px,
         },
         scale,
+        tray_wnd,
     )
 }
 

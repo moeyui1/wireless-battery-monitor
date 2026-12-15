@@ -219,6 +219,7 @@ impl TrayIcon {
         autostart_on: bool,
         lang: Lang,
         available_update_tag: Option<&str>,
+        anchor_top_y: Option<i32>,
     ) -> u32 {
         unsafe {
             let menu = CreatePopupMenu();
@@ -366,12 +367,13 @@ impl TrayIcon {
 
             let mut pt: POINT = zeroed();
             GetCursorPos(&mut pt);
+            let popup_y = anchor_top_y.map_or(pt.y, |top| pt.y.min(top));
             SetForegroundWindow(self.hwnd);
             let cmd = TrackPopupMenuEx(
                 menu,
                 TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD,
                 pt.x,
-                pt.y,
+                popup_y,
                 self.hwnd,
                 null(),
             ) as u32;

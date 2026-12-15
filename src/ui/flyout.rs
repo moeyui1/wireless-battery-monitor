@@ -7,7 +7,7 @@ use std::mem::{size_of, zeroed};
 use std::os::windows::ffi::OsStrExt;
 use std::ptr::{null, null_mut};
 use std::time::Instant;
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{GlobalFree, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{
     DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW,
     DWMWA_CAPTION_COLOR, DWMWA_COLOR_NONE, DWMWA_SYSTEMBACKDROP_TYPE,
@@ -18,7 +18,11 @@ use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, InvalidateRect, MonitorFromPoint, SelectObject, BITMAPINFO, BITMAPINFOHEADER,
     BI_RGB, DIB_RGB_COLORS, MONITORINFO, MONITOR_DEFAULTTONEAREST, PAINTSTRUCT, SRCCOPY,
 };
+use windows_sys::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows_sys::Win32::UI::Controls::{MARGINS, WM_MOUSELEAVE};
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -43,11 +47,13 @@ const LOGICAL_WIDTH: f32 = 348.0;
 const HEADER_H: f32 = 46.0;
 const FOOTER_H: f32 = 44.0;
 const CARD_H: f32 = 64.0;
+const EMPTY_CARD_H: f32 = 148.0;
 const CARD_GAP: f32 = 8.0;
 const UPDATE_BAR_H: f32 = 38.0;
 const PAD_X: f32 = 14.0;
 const PAD_TOP_LIST: f32 = 2.0;
 const PAD_BOT_LIST: f32 = 14.0;
+const CF_UNICODETEXT_FMT: u32 = 13;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum HoverTarget {
@@ -56,6 +62,7 @@ enum HoverTarget {
     Interval,
     Autostart,
     Update,
+    CopyScanCmd,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -93,6 +100,8 @@ struct FlyoutState {
     interval_rect: HitRect,
     autostart_rect: HitRect,
     update_rect: HitRect,
+    scan_cmd_rect: HitRect,
+    copied_scan_cmd: bool,
     last_hidden_at: Option<Instant>,
 }
 
@@ -154,6 +163,8 @@ impl FlyoutWindow {
                 interval_rect: HitRect::default(),
                 autostart_rect: HitRect::default(),
                 update_rect: HitRect::default(),
+                scan_cmd_rect: HitRect::default(),
+                copied_scan_cmd: false,
                 last_hidden_at: None,
             });
             SetWindowLongPtrW(
@@ -224,6 +235,8 @@ impl FlyoutWindow {
             ShowWindow(self.hwnd, SW_HIDE);
         }
         self.state.last_hidden_at = Some(Instant::now());
+        self.state.hover = HoverTarget::None;
+        self.state.copied_scan_cmd = false;
     }
 
     fn resize_only(&self) {
@@ -312,7 +325,7 @@ impl Drop for FlyoutWindow {
 
 fn compute_logical_height(device_count: usize, has_update: bool) -> f32 {
     let list_h = if device_count == 0 {
-        88.0
+        EMPTY_CARD_H
     } else {
         let visible = device_count.min(10);
         visible as f32 * CARD_H + (visible.saturating_sub(1)) as f32 * CARD_GAP
@@ -399,6 +412,7 @@ unsafe extern "system" fn flyout_wndproc(
                 state.last_hidden_at = Some(Instant::now());
                 state.hover = HoverTarget::None;
                 state.tracking_mouse = false;
+                state.copied_scan_cmd = false;
                 PostMessageW(state.owner_hwnd, WM_APP_FLYOUT_HIDDEN, 0, 0);
             }
             0
@@ -407,6 +421,8 @@ unsafe extern "system" fn flyout_wndproc(
             if wparam as u16 == VK_ESCAPE {
                 ShowWindow(hwnd, SW_HIDE);
                 state.last_hidden_at = Some(Instant::now());
+                state.hover = HoverTarget::None;
+                state.copied_scan_cmd = false;
                 PostMessageW(state.owner_hwnd, WM_APP_FLYOUT_HIDDEN, 0, 0);
             }
             0
@@ -461,6 +477,13 @@ unsafe extern "system" fn flyout_wndproc(
                 }
                 HoverTarget::Update => {
                     PostMessageW(state.owner_hwnd, WM_APP_FLYOUT_APPLY_UPDATE, 0, 0);
+                }
+                HoverTarget::CopyScanCmd => {
+                    let cmd_text = state.view.lang.empty_scan_command();
+                    if copy_text_to_clipboard(hwnd, cmd_text) {
+                        state.copied_scan_cmd = true;
+                        InvalidateRect(hwnd, null(), 0);
+                    }
                 }
                 HoverTarget::None => {}
             }
@@ -532,6 +555,8 @@ fn hit_test(state: &FlyoutState, px: f32, py: f32) -> HoverTarget {
         && state.update_rect.contains(px, py)
     {
         HoverTarget::Update
+    } else if state.view.snapshots.is_empty() && state.scan_cmd_rect.contains(px, py) {
+        HoverTarget::CopyScanCmd
     } else {
         HoverTarget::None
     }
@@ -625,7 +650,7 @@ fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f3
     let mut cursor_y = header_h + PAD_TOP_LIST * s;
     let card_w = width - pad_x * 2.0;
     if state.view.snapshots.is_empty() {
-        let empty_h = 84.0 * s;
+        let empty_h = EMPTY_CARD_H * s;
         canvas.fill_rounded_rect(pad_x, cursor_y, card_w, empty_h, 8.0 * s, p.card_bg);
         canvas.stroke_rounded_rect(
             BoxRect::new(pad_x, cursor_y, card_w, empty_h),
@@ -637,7 +662,7 @@ fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f3
             lang.empty_title(),
             BoxRect::new(
                 pad_x + 14.0 * s,
-                cursor_y + 18.0 * s,
+                cursor_y + 12.0 * s,
                 card_w - 28.0 * s,
                 22.0 * s,
             ),
@@ -646,21 +671,71 @@ fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f3
             HAlign::Center,
             p.text_primary,
         );
-        canvas.draw_text(
+        canvas.draw_text_wrapped(
             lang.empty_hint(),
             BoxRect::new(
                 pad_x + 14.0 * s,
-                cursor_y + 44.0 * s,
+                cursor_y + 38.0 * s,
                 card_w - 28.0 * s,
-                20.0 * s,
+                42.0 * s,
             ),
             11.0 * s,
             false,
             HAlign::Center,
             p.text_muted,
         );
+        let cmd_x = pad_x + 14.0 * s;
+        let cmd_y = cursor_y + 84.0 * s;
+        let cmd_w = card_w - 28.0 * s;
+        let cmd_h = 28.0 * s;
+        state.scan_cmd_rect = HitRect {
+            x: cmd_x,
+            y: cmd_y,
+            w: cmd_w,
+            h: cmd_h,
+        };
+        let cmd_bg = if state.hover == HoverTarget::CopyScanCmd {
+            p.hover_bg
+        } else {
+            p.bar_track
+        };
+        canvas.fill_rounded_rect(cmd_x, cmd_y, cmd_w, cmd_h, 6.0 * s, cmd_bg);
+        canvas.stroke_rounded_rect(
+            BoxRect::new(cmd_x, cmd_y, cmd_w, cmd_h),
+            6.0 * s,
+            1.0 * s,
+            p.card_border,
+        );
+        canvas.draw_text(
+            lang.empty_scan_command(),
+            BoxRect::new(cmd_x + 6.0 * s, cmd_y, cmd_w - 12.0 * s, cmd_h),
+            10.0 * s,
+            false,
+            HAlign::Center,
+            p.text_primary,
+        );
+        let copy_color = if state.copied_scan_cmd {
+            p.toggle_on_bg
+        } else {
+            p.text_muted
+        };
+        canvas.draw_text(
+            lang.empty_copy_hint(state.copied_scan_cmd),
+            BoxRect::new(
+                pad_x + 14.0 * s,
+                cursor_y + 116.0 * s,
+                card_w - 28.0 * s,
+                20.0 * s,
+            ),
+            10.0 * s,
+            state.copied_scan_cmd,
+            HAlign::Center,
+            copy_color,
+        );
         cursor_y += empty_h + CARD_GAP * s;
     } else {
+        state.scan_cmd_rect = HitRect::default();
+        state.copied_scan_cmd = false;
         for snap in state.view.snapshots.iter().take(10) {
             draw_device_card(
                 canvas,
@@ -944,4 +1019,32 @@ fn to_wide(text: &str) -> Vec<u16> {
         .encode_wide()
         .chain(std::iter::once(0))
         .collect()
+}
+
+unsafe fn copy_text_to_clipboard(hwnd: HWND, text: &str) -> bool {
+    let wide = to_wide(text);
+    let byte_len = wide.len() * size_of::<u16>();
+    if OpenClipboard(hwnd) == 0 {
+        return false;
+    }
+    EmptyClipboard();
+    let handle = GlobalAlloc(GMEM_MOVEABLE, byte_len);
+    if handle.is_null() {
+        CloseClipboard();
+        return false;
+    }
+    let dest = GlobalLock(handle) as *mut u16;
+    if dest.is_null() {
+        let _ = GlobalFree(handle);
+        CloseClipboard();
+        return false;
+    }
+    std::ptr::copy_nonoverlapping(wide.as_ptr(), dest, wide.len());
+    GlobalUnlock(handle);
+    let ok = !SetClipboardData(CF_UNICODETEXT_FMT, handle).is_null();
+    if !ok {
+        let _ = GlobalFree(handle);
+    }
+    CloseClipboard();
+    ok
 }

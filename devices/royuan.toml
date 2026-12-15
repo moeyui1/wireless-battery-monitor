@@ -1,0 +1,17 @@
+# Rongyuan / ROYUAN (VID 0x3151) 2.4G HID peripherals using 65-byte Feature Report 0xF7.
+
+[[devices]]
+id = "royalaxe-r108-24g"
+name = "ROYALAXE R108"
+kind = "keyboard"
+vendor_id = 0x3151
+product_id = 0x4007
+product_contains = "ROYALAXE R108"
+usage_page = 0xFFFF
+usage = 0x0002
+feature_len = 65
+protocol = "rongyuan_f7"
+
+[devices.params]
+slot = "keyboard"
+allow_wired_82 = true

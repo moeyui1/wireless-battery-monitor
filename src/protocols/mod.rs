@@ -2,10 +2,16 @@ pub mod generic_frame;
 pub mod logitech_hidpp;
 pub mod mchose_qhw;
 pub mod razer90;
+pub mod rongyuan_f7;
 
 use crate::hid::{AccessMode, HidTransport};
 use crate::model::BatteryReading;
 use crate::registry::DeviceSpec;
+
+pub struct PolledDevice {
+    pub spec: DeviceSpec,
+    pub reading: BatteryReading,
+}
 
 pub trait ProtocolDriver: Send + Sync {
     fn name(&self) -> &'static str;
@@ -19,12 +25,27 @@ pub trait ProtocolDriver: Send + Sync {
         spec: &DeviceSpec,
         debug: bool,
     ) -> BatteryReading;
+
+    fn read_devices(
+        &self,
+        transport: &mut dyn HidTransport,
+        aux_transport: Option<&mut dyn HidTransport>,
+        spec: &DeviceSpec,
+        debug: bool,
+    ) -> Vec<PolledDevice> {
+        let _ = aux_transport;
+        vec![PolledDevice {
+            spec: spec.clone(),
+            reading: self.read_battery(transport, spec, debug),
+        }]
+    }
 }
 
 const ALL_DRIVERS: &[&'static dyn ProtocolDriver] = &[
     &razer90::Razer90Driver,
     &mchose_qhw::MchoseQhwDriver,
     &logitech_hidpp::LogitechHidppDriver,
+    &rongyuan_f7::RongyuanF7Driver,
     &generic_frame::GenericFrameDriver,
 ];
 

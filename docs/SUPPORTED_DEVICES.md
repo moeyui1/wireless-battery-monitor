@@ -47,13 +47,22 @@ Windows 10/11 natively reads battery levels for standard **BLE GATT Battery Serv
 | MCHOSE G98 V3 (2.4G) | Keyboard | `3837:1015` | `UP=0xFF80 U=0x0001 in=64 out=64`, `"G98 V3"` | `mchose_qhw` | Battery %, Charging/Full, Sleep, XOR check | 🧪 Protocol Verified |
 | MCHOSE X9 (2.4G) | Headset | `3837:6045` | `UP=0xFF90 U=0x0001 in=64 out=64`, `"MCHOSE X9"` | `generic_frame` | Battery %, Charging/Full, Sleep | 🧪 Protocol Verified |
 
-### Logitech LIGHTSPEED (`devices/logitech.toml`)
+### Logitech LIGHTSPEED / Unifying / Bolt / Nano (`devices/logitech.toml`)
 
 | Model | Kind | VID:PID | Interface Filter | Protocol | Capabilities | Status |
 |---|---|---|---|---|---|---|
 | Logitech LIGHTSPEED (`C547`, e.g. GPW2 / Superlight) | Mouse | `046D:C547` | `UP=0xFF00 U=0x0002 in=20 out=20` | `logitech_hidpp` | HID++ 2.0 (`0x1004`/`0x1000`/`0x1001`), Charging, Sleep | 🧪 Protocol Verified |
 | Logitech G304 / G305 (`C53F`) | Mouse | `046D:C53F` | `UP=0xFF00 U=0x0002 in=20 out=20` | `logitech_hidpp` | HID++ 2.0 Voltage (Alkaline AA curve), Sleep | 🧪 Protocol Verified |
 | Logitech G Pro Wireless (`C539`) | Mouse | `046D:C539` | `UP=0xFF00 U=0x0002 in=20 out=20` | `logitech_hidpp` | HID++ 2.0 (`0x1004`/`0x1000`/`0x1001`), Charging, Sleep | 🧪 Protocol Verified |
+| Logitech Unifying Receiver (`C52B`, e.g. M590 / MX series) | Auto (Mouse / Keyboard) | `046D:C52B` | `UP=0xFF00 U=0x0002 in=20 out=20` (+ Short `U=0x0001`) | `logitech_hidpp` | Multi-slot (`1..6`), auto name/type (`0x0005`), HID++ 2.0 & 1.0 | 🧪 Protocol Verified |
+| Logi Bolt Receiver (`C548`) | Auto (Mouse / Keyboard) | `046D:C548` | `UP=0xFF00 U=0x0002 in=20 out=20` (+ Short `U=0x0001`) | `logitech_hidpp` | Multi-slot (`1..6`), auto name/type (`0x0005`), HID++ 2.0 | 🧪 Protocol Verified |
+| Logitech Nano Receiver (`C534` / `C52F`) | Auto (Mouse / Keyboard) | `046D:C534`, `046D:C52F` | `UP=0xFF00 U=0x0002 in=20 out=20` (+ Short `U=0x0001`) | `logitech_hidpp` | Multi-slot, auto name/type (`0x0005`), HID++ 2.0 & 1.0 | 🧪 Protocol Verified |
+
+### ROYUAN / ROYALAXE (`devices/royuan.toml`)
+
+| Model | Kind | VID:PID | Interface Filter | Protocol | Capabilities | Status |
+|---|---|---|---|---|---|---|
+| ROYALAXE R108 (2.4G / Wired) | Keyboard | `3151:4007` | `UP=0xFFFF U=0x0002 feat=65`, `"ROYALAXE R108"` | `rongyuan_f7` | Battery %, Sleep (`0xF7` + wired `0x82` fallback) | 🧪 Protocol Verified |
 
 ---
 

@@ -1,9 +1,10 @@
 use crate::bluetooth::read_connected_bluetooth_devices;
 use crate::hid::win32::{enumerate_hid, DeviceMutexGuard, Win32HidTransport};
+use crate::hid::HidTransport;
 use crate::model::{
     now_epoch_secs, BatteryReading, ChargeState, DeviceKind, DeviceSnapshot, ReadStatus,
 };
-use crate::protocols::driver_for;
+use crate::protocols::{driver_for, PolledDevice};
 use crate::registry::{DeviceRegistry, DeviceSpec, MatchedDevice};
 use std::collections::{HashMap, HashSet};
 
@@ -23,6 +24,7 @@ struct UnresponsiveState {
 pub struct MonitorEngine {
     registry: DeviceRegistry,
     cached_matches: Option<Vec<MatchedDevice>>,
+    known_receiver_slots: HashMap<String, HashMap<String, DeviceSpec>>,
     last_good: HashMap<String, (u8, u64)>,
     unresponsive: HashMap<String, UnresponsiveState>,
     notified_tier: HashMap<String, u8>,
@@ -33,6 +35,7 @@ impl MonitorEngine {
         Self {
             registry,
             cached_matches: None,
+            known_receiver_slots: HashMap::new(),
             last_good: HashMap::new(),
             unresponsive: HashMap::new(),
             notified_tier: HashMap::new(),
@@ -64,33 +67,60 @@ impl MonitorEngine {
         }
 
         let matched = self.cached_matches.clone().unwrap_or_default();
-        let mut raw_readings: Vec<(DeviceSpec, BatteryReading)> = Vec::with_capacity(matched.len());
+        let mut batch_results: Vec<(String, bool, Vec<PolledDevice>)> =
+            Vec::with_capacity(matched.len());
         let mut had_transport_open_error = false;
 
         for item in matched {
             let spec = &item.spec;
-            let reading = match driver_for(&spec.protocol) {
+            let is_multi_slot = spec.params.contains_key("max_slots");
+            let polled_list = match driver_for(&spec.protocol) {
                 Some(driver) => {
                     let _guard =
                         match DeviceMutexGuard::acquire(spec.vendor_id, spec.product_id, 2000) {
                             Ok(guard) => guard,
                             Err(err) => {
-                                raw_readings.push((spec.clone(), BatteryReading::error(err)));
+                                if !is_multi_slot {
+                                    batch_results.push((
+                                        spec.id.clone(),
+                                        false,
+                                        vec![PolledDevice {
+                                            spec: spec.clone(),
+                                            reading: BatteryReading::error(err),
+                                        }],
+                                    ));
+                                }
                                 continue;
                             }
                         };
-                    match Win32HidTransport::open(&item.interface.path, driver.access_mode(spec)) {
-                        Ok(mut transport) => driver.read_battery(&mut transport, spec, debug),
+                    let mode = driver.access_mode(spec);
+                    match Win32HidTransport::open(&item.interface.path, mode) {
+                        Ok(mut transport) => {
+                            let mut aux_transport = item
+                                .aux_path
+                                .as_deref()
+                                .and_then(|path| Win32HidTransport::open(path, mode).ok());
+                            let aux_ref = aux_transport
+                                .as_mut()
+                                .map(|bus| bus as &mut dyn HidTransport);
+                            driver.read_devices(&mut transport, aux_ref, spec, debug)
+                        }
                         Err(err) => {
                             had_transport_open_error = true;
-                            BatteryReading::error(err)
+                            vec![PolledDevice {
+                                spec: spec.clone(),
+                                reading: BatteryReading::error(err),
+                            }]
                         }
                     }
                 }
-                None => BatteryReading::error(format!("unknown protocol '{}'", spec.protocol)),
+                None => vec![PolledDevice {
+                    spec: spec.clone(),
+                    reading: BatteryReading::error(format!("unknown protocol '{}'", spec.protocol)),
+                }],
             };
 
-            raw_readings.push((spec.clone(), reading));
+            batch_results.push((spec.id.clone(), is_multi_slot, polled_list));
         }
 
         if had_transport_open_error && !did_rescan {
@@ -98,6 +128,7 @@ impl MonitorEngine {
             return self.poll_with_options(debug, true, include_bluetooth, sleep_hide_after_secs);
         }
 
+        let raw_readings = self.reconcile_receiver_slots(batch_results);
         let merged_hid = merge_hid_readings(raw_readings);
         let bt_snapshots = if include_bluetooth {
             read_connected_bluetooth_devices(debug)
@@ -137,6 +168,45 @@ impl MonitorEngine {
 
         self.prune_absent_devices(&present_ids);
         snapshots
+    }
+
+    fn reconcile_receiver_slots(
+        &mut self,
+        batch_results: Vec<(String, bool, Vec<PolledDevice>)>,
+    ) -> Vec<(DeviceSpec, BatteryReading)> {
+        let mut raw_readings = Vec::with_capacity(batch_results.len());
+        let mut present_receivers = HashSet::new();
+
+        for (receiver_id, is_multi_slot, polled_list) in batch_results {
+            if !is_multi_slot {
+                for polled in polled_list {
+                    raw_readings.push((polled.spec, polled.reading));
+                }
+                continue;
+            }
+
+            present_receivers.insert(receiver_id.clone());
+            let known = self.known_receiver_slots.entry(receiver_id).or_default();
+            let mut seen_ids = HashSet::with_capacity(polled_list.len());
+            for polled in polled_list {
+                let logical_id = polled.spec.logical_id().to_string();
+                seen_ids.insert(logical_id.clone());
+                known.insert(logical_id, polled.spec.clone());
+                raw_readings.push((polled.spec, polled.reading));
+            }
+            for (logical_id, saved_spec) in known.iter() {
+                if !seen_ids.contains(logical_id) {
+                    raw_readings.push((
+                        saved_spec.clone(),
+                        BatteryReading::sleeping("设备休眠或未唤醒"),
+                    ));
+                }
+            }
+        }
+
+        self.known_receiver_slots
+            .retain(|receiver_id, _| present_receivers.contains(receiver_id));
+        raw_readings
     }
 
     fn record_hid_reading(
@@ -505,5 +575,41 @@ mod tests {
         );
         let bt_live = HashSet::from([(DeviceKind::Mouse, "razer basilisk v3 pro".to_string())]);
         assert!(is_superseded_by_live_bluetooth(&spec, &bt_live));
+    }
+
+    #[test]
+    fn remembers_multi_slot_receiver_devices_while_sleeping_and_prunes_on_unplug() {
+        let registry = DeviceRegistry::load_default().expect("registry");
+        let mut engine = MonitorEngine::new(registry);
+        let m590 = make_spec(
+            "logitech-unifying-c52b:slot2",
+            Some("logi-unit-11223344"),
+            "Logitech M585/M590",
+            0xC52B,
+        );
+
+        let first = engine.reconcile_receiver_slots(vec![(
+            "logitech-unifying-c52b".into(),
+            true,
+            vec![PolledDevice {
+                spec: m590.clone(),
+                reading: BatteryReading::online(80, ChargeState::Discharging),
+            }],
+        )]);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].1.status, ReadStatus::Online);
+
+        let asleep = engine.reconcile_receiver_slots(vec![(
+            "logitech-unifying-c52b".into(),
+            true,
+            Vec::new(),
+        )]);
+        assert_eq!(asleep.len(), 1);
+        assert_eq!(asleep[0].0.name, "Logitech M585/M590");
+        assert_eq!(asleep[0].1.status, ReadStatus::Sleeping);
+
+        let unplugged = engine.reconcile_receiver_slots(Vec::new());
+        assert!(unplugged.is_empty());
+        assert!(engine.known_receiver_slots.is_empty());
     }
 }
