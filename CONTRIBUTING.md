@@ -9,6 +9,10 @@ Thank you for your interest in contributing! Whether you're adding a new 2.4G wi
 Most new devices only need a TOML entry in `devices/<brand>.toml` — no Rust code required.
 See **[docs/ADDING_DEVICES.md](docs/ADDING_DEVICES.md)** ([简体中文](docs/ADDING_DEVICES.zh-CN.md)) for the full guide and `devices/TEMPLATE.toml.example`.
 
+## Adapting an Unsupported Device with an AI Coding Agent
+
+Have an unsupported peripheral plugged into your Windows PC? Point your coding agent (Codex, Claude Code, Cursor, Copilot, etc.) at **[docs/AGENT_DEVICE_GUIDE.md](docs/AGENT_DEVICE_GUIDE.md)** ([简体中文](docs/AGENT_DEVICE_GUIDE.zh-CN.md)) for read-only HID discovery rules, testing requirements, and a ready-to-use PR workflow.
+
 ## Development Checks
 
 Before opening a Pull Request, please run:

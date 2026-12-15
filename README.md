@@ -36,9 +36,9 @@ A lightweight, zero-runtime-dependency Windows 10/11 battery monitor for **2.4G 
 See the full catalog and verification status in **[docs/SUPPORTED_DEVICES.md](docs/SUPPORTED_DEVICES.md)** ([中文清单](docs/SUPPORTED_DEVICES.zh-CN.md)).
 
 - **Bluetooth**: Any Bluetooth mouse, keyboard, headset (HFP), or gamepad whose battery is reported by Windows Settings (toggleable in tray menu).
-- **2.4G Wireless HID**: Built-in support for **Razer** (`razer90`, Synapse-safe), **MCHOSE** (`mchose_qhw` & `generic_frame`), and **Logitech LIGHTSPEED** (`logitech_hidpp`), plus a zero-code `generic_frame` TOML driver (with optional `sum8` / `xor8` checksums) for adding other 2.4G devices.
+- **2.4G Wireless HID**: Built-in support for **Razer** (`razer90`, Synapse-safe), **MCHOSE** (`mchose_qhw` & `generic_frame`), **Logitech LIGHTSPEED / Unifying / Bolt / Nano** (`logitech_hidpp`, multi-slot), and **ROYUAN / ROYALAXE** (`rongyuan_f7`), plus a zero-code `generic_frame` TOML driver (with optional `sum8` / `xor8` checksums) for adding other 2.4G devices.
 
-Want to add your mouse, keyboard, or headset? Read **[docs/ADDING_DEVICES.md](docs/ADDING_DEVICES.md)** ([中文适配指南](docs/ADDING_DEVICES.zh-CN.md)) — most devices require **only ~10 lines of TOML and zero Rust code**.
+Want to add your mouse, keyboard, or headset? Read **[docs/ADDING_DEVICES.md](docs/ADDING_DEVICES.md)** ([中文适配指南](docs/ADDING_DEVICES.zh-CN.md)) — most devices require **only ~10 lines of TOML and zero Rust code** — or let your AI coding agent adapt it & open a PR with **[docs/AGENT_DEVICE_GUIDE.md](docs/AGENT_DEVICE_GUIDE.md)** ([AI Agent 适配指南](docs/AGENT_DEVICE_GUIDE.zh-CN.md)).
 
 ## Quick Start
 
@@ -98,6 +98,7 @@ src/
 
 Contributions — especially new device definitions and hardware verifications — are very welcome!
 - Adding a new device: **[docs/ADDING_DEVICES.md](docs/ADDING_DEVICES.md)**
+- Using an AI coding agent (Codex / Claude Code / Cursor / Copilot) to adapt your own hardware & open a PR: **[docs/AGENT_DEVICE_GUIDE.md](docs/AGENT_DEVICE_GUIDE.md)**
 - Development & PR guidelines: **[CONTRIBUTING.md](CONTRIBUTING.md)**
 - Can't reverse-engineer your device yet? Open a [Device Support Request](https://github.com/moeyui1/wireless-battery-monitor/issues/new?template=device_request.yml) with your `--scan` output.
 

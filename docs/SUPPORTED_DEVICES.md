@@ -70,4 +70,5 @@ Windows 10/11 natively reads battery levels for standard **BLE GATT Battery Serv
 
 1. Run `.\wireless-battery-monitor.exe --scan | Out-Host` to inspect its `VID:PID` and HID interfaces.
 2. Follow **[ADDING_DEVICES.md](ADDING_DEVICES.md)** to add a TOML entry (often zero Rust code!) and test it live with `devices.local.toml`.
-3. Or open a [Device Support Request](https://github.com/moeyui1/wireless-battery-monitor/issues/new?template=device_request.yml) and attach your `--scan` output. If you tested a 🧪 entry on real hardware, feel free to open a PR updating its status to ✅!
+3. Or hand **[AGENT_DEVICE_GUIDE.md](AGENT_DEVICE_GUIDE.md)** to your AI coding agent (Codex, Claude Code, Cursor, Copilot, etc.) on the PC where the device is connected to safely probe, implement, test, and open a PR.
+4. Or open a [Device Support Request](https://github.com/moeyui1/wireless-battery-monitor/issues/new?template=device_request.yml) and attach your `--scan` output. If you tested a 🧪 entry on real hardware, feel free to open a PR updating its status to ✅!

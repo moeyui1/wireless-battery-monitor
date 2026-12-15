@@ -6,6 +6,8 @@
 
 **Wireless Battery Monitor** 将 **声明式设备表（TOML）**、**协议族驱动（`ProtocolDriver`）** 与 **Win32 HID / UI 层** 完全解耦。大多数情况下，新增一台 2.4G 无线外设**不需要写任何 Rust 代码**。
 
+> **准备用 AI Coding Agent 帮你适配？** 直接把 **[AGENT_DEVICE_GUIDE.zh-CN.md](AGENT_DEVICE_GUIDE.zh-CN.md)** 交给你的 Agent，内含开箱即用提示词、只读硬件安全红线、测试清单与提 PR 模板。
+
 ---
 
 ## 第 1 步：只读扫描本机 HID 接口

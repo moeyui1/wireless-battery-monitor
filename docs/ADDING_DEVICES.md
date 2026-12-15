@@ -6,6 +6,8 @@
 
 **Wireless Battery Monitor** decouples **device catalogs (TOML)**, **protocol drivers (`ProtocolDriver`)**, and **Win32 HID / UI**. In most cases, adding a new 2.4G wireless peripheral requires **zero Rust code**.
 
+> **Using an AI coding agent?** Hand your agent **[AGENT_DEVICE_GUIDE.md](AGENT_DEVICE_GUIDE.md)** — it includes copy-paste prompts, read-only HID probing safety rules, and a step-by-step PR template.
+
 ---
 
 ## Step 1: Inspect Your Device's HID Interfaces (Read-Only)

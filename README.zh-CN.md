@@ -36,9 +36,9 @@
 完整设备支持列表与验证状态请查看 **[docs/SUPPORTED_DEVICES.zh-CN.md](docs/SUPPORTED_DEVICES.zh-CN.md)**（[English](docs/SUPPORTED_DEVICES.md)）。
 
 - **蓝牙设备**：Windows「设置 → 蓝牙和其他设备」中能够显示电量的蓝牙鼠标、键盘、耳机（HFP）与手柄均可开箱即用。
-- **2.4G 外设**：已内置 **Razer 雷蛇**（`razer90`，兼容雷云后台并发）、**MCHOSE 迈从**（`mchose_qhw` 与 `generic_frame`）、**Logitech 罗技 LIGHTSPEED**（`logitech_hidpp`），并提供支持 `sum8`/`xor8` 校验的零代码通用帧驱动 `generic_frame`。
+- **2.4G 外设**：已内置 **Razer 雷蛇**（`razer90`，兼容雷云后台并发）、**MCHOSE 迈从**（`mchose_qhw` 与 `generic_frame`）、**Logitech 罗技 LIGHTSPEED / Unifying / Bolt / Nano**（`logitech_hidpp`，支持多槽位自动识别）、**ROYUAN / ROYALAXE 御斧**（`rongyuan_f7`），并提供支持 `sum8`/`xor8` 校验的零代码通用帧驱动 `generic_frame`。
 
-想为自己的外设添加支持？查看 **[docs/ADDING_DEVICES.zh-CN.md](docs/ADDING_DEVICES.zh-CN.md)**（[English](docs/ADDING_DEVICES.md)）——大多数设备**只需写十几行 TOML，零 Rust 代码**。
+想为自己的外设添加支持？查看 **[docs/ADDING_DEVICES.zh-CN.md](docs/ADDING_DEVICES.zh-CN.md)**（[English](docs/ADDING_DEVICES.md)）——大多数设备**只需写十几行 TOML，零 Rust 代码**；也可以直接让你的 AI Coding Agent 按照 **[docs/AGENT_DEVICE_GUIDE.zh-CN.md](docs/AGENT_DEVICE_GUIDE.zh-CN.md)**（[English](docs/AGENT_DEVICE_GUIDE.md)）在本机安全探测并提 PR。
 
 ## 快速开始
 
@@ -98,6 +98,7 @@ src/
 
 非常欢迎提交新设备配置、协议驱动或真机验证反馈：
 - 添加新设备指南：**[docs/ADDING_DEVICES.zh-CN.md](docs/ADDING_DEVICES.zh-CN.md)**
+- 用 AI Coding Agent（Codex / Claude Code / Cursor / Copilot 等）本机适配新设备并提 PR：**[docs/AGENT_DEVICE_GUIDE.zh-CN.md](docs/AGENT_DEVICE_GUIDE.zh-CN.md)**
 - 开发与 PR 规范：**[CONTRIBUTING.md](CONTRIBUTING.md)**
 - 不会抓包或想请求适配？可以直接提交 [新设备适配申请](https://github.com/moeyui1/wireless-battery-monitor/issues/new?template=device_request.yml) 并附上 `--scan` 输出。
 

@@ -70,4 +70,5 @@ Windows 10/11 原生会读取标准 **BLE GATT Battery Service（`0x180F`）** �
 
 1. 先运行 `.\wireless-battery-monitor.exe --scan | Out-Host` 查看设备的 `VID:PID` 和 HID 接口信息。
 2. 参考 **[ADDING_DEVICES.zh-CN.md](ADDING_DEVICES.zh-CN.md)** 添加十几行 TOML 配置，用 `devices.local.toml` 免编译在本地实测验证。
-3. 也可以直接提交 [新设备适配申请](https://github.com/moeyui1/wireless-battery-monitor/issues/new?template=device_request.yml) 并贴上 `--scan` 输出；如果你真机实测通过了上面带 🧪 的型号，也欢迎提 PR 把状态更新为 ✅！
+3. 也可以把 **[AGENT_DEVICE_GUIDE.zh-CN.md](AGENT_DEVICE_GUIDE.zh-CN.md)** 直接交给插着该设备电脑上的 AI Coding Agent（Codex / Claude Code / Cursor / Copilot 等），让它按只读安全规范完成适配、测试并引导提 PR。
+4. 或者直接提交 [新设备适配申请](https://github.com/moeyui1/wireless-battery-monitor/issues/new?template=device_request.yml) 并贴上 `--scan` 输出；如果你真机实测通过了上面带 🧪 的型号，也欢迎提 PR 把状态更新为 ✅！
