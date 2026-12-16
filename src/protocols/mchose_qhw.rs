@@ -144,6 +144,8 @@ mod tests {
             kind: DeviceKind::Keyboard,
             vendor_id: 0x3837,
             product_id: 0x1015,
+            bluetooth_vendor_id: None,
+            bluetooth_pids: Vec::new(),
             product_contains: Some("G87 V3".into()),
             usage_page: Some(0xFF80),
             usage: Some(0x0001),

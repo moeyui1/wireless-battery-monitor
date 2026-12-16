@@ -186,6 +186,8 @@ mod tests {
             kind: DeviceKind::Mouse,
             vendor_id: 0x1532,
             product_id: 0x00AB,
+            bluetooth_vendor_id: None,
+            bluetooth_pids: Vec::new(),
             product_contains: None,
             usage_page: Some(0x0001),
             usage: Some(0x0002),

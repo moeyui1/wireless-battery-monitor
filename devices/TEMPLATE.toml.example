@@ -15,11 +15,12 @@
 # ---------------------------------------------------------------------------
 # [[devices]]
 # id = "razer-my-mouse-wireless"
-# group = "razer-my-mouse"     # optional: merge wired + 2.4G PIDs of the same physical device
+# group = "razer-my-mouse"     # optional: merge wired + 2.4G + Bluetooth into one device
 # name = "Razer My Mouse"
 # kind = "mouse"               # mouse | keyboard | headset | gamepad | other
 # vendor_id = 0x1532
 # product_id = 0x00XX
+# bluetooth_pids = [0x00YY]    # optional: BLE/BT PIDs (from Windows PnP) to merge & normalize BT name
 # usage_page = 0x0001
 # usage = 0x0002
 # feature_len = 91

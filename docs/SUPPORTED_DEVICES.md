@@ -68,7 +68,7 @@ Windows 10/11 natively reads battery levels for standard **BLE GATT Battery Serv
 
 | Model | Kind | VID:PID | Interface Filter | Protocol | Capabilities | Status |
 |---|---|---|---|---|---|---|
-| Redragon G62 (2.4G) | Mouse | `25A7:FA7C` | `UP=0xFF02 U=0x0002 feat=17` (+ `UP=0xFF01 in=17`) | `compx_08` | Battery %, Charging, Sleep, `0x55` sum check | ✅ Hardware Verified |
+| Redragon G62 (2.4G / Bluetooth) | Mouse | `25A7:FA7C` (2.4G), `25A7:FA6C` (BLE) | `UP=0xFF02 U=0x0002 feat=17` (+ `UP=0xFF01 in=17`) | `compx_08` + `bluetooth_pnp` | Battery %, Charging, live `0x03` online check, tri-mode auto-merge | ✅ Hardware Verified |
 | Redragon G62 (Wired) | Mouse | `25A7:FA7B` | `UP=0xFF02 U=0x0002 feat=17` (+ `UP=0xFF01 in=17`) | `compx_08` | Battery %, Charging, auto-merged with 2.4G | 🧪 Protocol Verified |
 
 ---

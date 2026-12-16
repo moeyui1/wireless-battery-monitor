@@ -17,6 +17,10 @@ pub struct DeviceSpec {
     pub vendor_id: u16,
     pub product_id: u16,
     #[serde(default)]
+    pub bluetooth_vendor_id: Option<u16>,
+    #[serde(default)]
+    pub bluetooth_pids: Vec<u16>,
+    #[serde(default)]
     pub product_contains: Option<String>,
     #[serde(default)]
     pub usage_page: Option<u16>,
@@ -169,6 +173,16 @@ impl DeviceRegistry {
     #[cfg(test)]
     pub fn specs(&self) -> &[DeviceSpec] {
         &self.specs
+    }
+
+    pub fn find_bluetooth_alias(&self, vendor_id: u16, product_id: u16) -> Option<&DeviceSpec> {
+        if vendor_id == 0 || product_id == 0 {
+            return None;
+        }
+        self.specs.iter().find(|spec| {
+            let bt_vid = spec.bluetooth_vendor_id.unwrap_or(spec.vendor_id);
+            bt_vid == vendor_id && spec.bluetooth_pids.contains(&product_id)
+        })
     }
 
     pub fn match_interfaces(&self, interfaces: &[HidInterfaceInfo]) -> Vec<MatchedDevice> {

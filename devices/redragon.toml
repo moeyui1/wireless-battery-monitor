@@ -7,6 +7,7 @@ name = "Redragon G62"
 kind = "mouse"
 vendor_id = 0x25A7
 product_id = 0xFA7C
+bluetooth_pids = [0xFA6C]
 usage_page = 0xFF02
 usage = 0x0002
 feature_len = 17

@@ -2,6 +2,18 @@
 
 All notable changes to `wireless-battery-monitor` are documented in this file.
 
+## [v0.3.6] - 2026-12-16
+
+### 中文
+- **通用三模（2.4G / 有线 / 蓝牙）按硬件 VID/PID 合并去重**：`bluetooth.rs` 自动从 Windows 蓝牙 PnP 实例 ID（`VID&..._PID&...`）提取 BLE/BT 设备的真实厂商 VID 与 PID；设备表新增可选 `bluetooth_pids`（及 `bluetooth_vendor_id`）字段，可将通用蓝牙广播名（如 `BT5.0 Mouse`）与 2.4G/有线绑定到同一逻辑设备并统一显示规范型号名称，切换模式时不再多出重复设备。
+- **修复 Compx `compx_08` 2.4G 接收器误报缓存旧电量**：在查询 `0x04` 电量前先发送只读 `0x03` 在线状态检测；当鼠标切到蓝牙或关机脱离接收器时准确上报休眠，不再持续返回接收器内存里残留的旧百分比。
+- **红龙 Redragon G62 三模真机打通**：为 `Redragon G62` 绑定 BLE PID `25A7:FA6C`，2.4G（`25A7:FA7C`）、蓝牙（`25A7:FA6C`）与有线（`25A7:FA7B`）统一合并为单条 `Redragon G62`。
+
+### English
+- **Tri-mode (2.4G / Wired / Bluetooth) hardware VID/PID deduplication**: `bluetooth.rs` now parses vendor/product IDs (`VID&..._PID&...`) from Windows Bluetooth PnP instance IDs, and `devices/*.toml` supports optional `bluetooth_pids` (and `bluetooth_vendor_id`) to bind generic Bluetooth names (such as `BT5.0 Mouse`) to the same logical device group and canonical model name, preventing duplicate cards when switching modes.
+- **Fix stale cached readings on Compx `compx_08` 2.4G receivers**: Query read-only `0x03` online status before `0x04` battery so switching the mouse to Bluetooth or turning it off accurately reports sleeping instead of repeating the dongle's cached percentage.
+- **Redragon G62 tri-mode merge (Hardware Verified)**: Bound BLE PID `25A7:FA6C` to `redragon-g62` so 2.4G (`25A7:FA7C`), Bluetooth (`25A7:FA6C`), and wired (`25A7:FA7B`) seamlessly display as a single `Redragon G62` entry.
+
 ## [v0.3.5] - 2026-12-16
 
 ### 中文

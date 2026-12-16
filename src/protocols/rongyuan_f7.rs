@@ -255,6 +255,8 @@ mod tests {
             kind,
             vendor_id: 0x3151,
             product_id: 0x4007,
+            bluetooth_vendor_id: None,
+            bluetooth_pids: Vec::new(),
             product_contains: Some("ROYALAXE R108".into()),
             usage_page: Some(0xFFFF),
             usage: Some(0x0002),

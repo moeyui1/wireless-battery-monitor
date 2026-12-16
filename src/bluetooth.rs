@@ -38,6 +38,8 @@ fn aggregate_nodes(nodes: Vec<BtDevNode>, now: u64) -> Vec<DeviceSnapshot> {
         battery: Option<u8>,
         connected: bool,
         services: Vec<String>,
+        vendor_id: Option<u16>,
+        product_id: Option<u16>,
     }
 
     let mut groups: BTreeMap<String, Group> = BTreeMap::new();
@@ -58,6 +60,12 @@ fn aggregate_nodes(nodes: Vec<BtDevNode>, now: u64) -> Vec<DeviceSnapshot> {
             entry.services.push(node.service.to_ascii_lowercase());
         }
         let inst_upper = node.instance_id.to_ascii_uppercase();
+        if entry.vendor_id.is_none() {
+            entry.vendor_id = parse_bt_hex_id(&inst_upper, "VID&");
+        }
+        if entry.product_id.is_none() {
+            entry.product_id = parse_bt_hex_id(&inst_upper, "PID&");
+        }
         let is_root =
             inst_upper.starts_with("BTHENUM\\DEV_") || inst_upper.starts_with("BTHLE\\DEV_");
         if is_root && !node.name.is_empty() {
@@ -88,8 +96,8 @@ fn aggregate_nodes(nodes: Vec<BtDevNode>, now: u64) -> Vec<DeviceSnapshot> {
             id: format!("bt:{container_id}"),
             name,
             kind,
-            vendor_id: 0,
-            product_id: 0,
+            vendor_id: group.vendor_id.unwrap_or(0),
+            product_id: group.product_id.unwrap_or(0),
             protocol: "bluetooth_pnp".to_string(),
             reading,
             updated_at: now,
@@ -98,6 +106,20 @@ fn aggregate_nodes(nodes: Vec<BtDevNode>, now: u64) -> Vec<DeviceSnapshot> {
         });
     }
     snapshots
+}
+
+fn parse_bt_hex_id(upper: &str, marker: &str) -> Option<u16> {
+    let idx = upper.find(marker)?;
+    let after = &upper[idx + marker.len()..];
+    let hex_len = after
+        .bytes()
+        .take_while(|byte| byte.is_ascii_hexdigit())
+        .count();
+    if hex_len < 4 {
+        return None;
+    }
+    let last4 = &after[hex_len - 4..hex_len];
+    u16::from_str_radix(last4, 16).ok().filter(|&val| val != 0)
 }
 
 fn clean_bt_name(raw: &str) -> String {
@@ -454,5 +476,33 @@ mod tests {
             .expect("kb");
         assert_eq!(kb.kind, DeviceKind::Keyboard);
         assert_eq!(kb.reading.percent, Some(72));
+    }
+
+    #[test]
+    fn extracts_vid_and_pid_from_ble_gatt_instance_id() {
+        let nodes = vec![
+            BtDevNode {
+                container_id: "9701017a-5769-56ae-abdd-810ffc5ee17b".into(),
+                instance_id: "BTHLE\\DEV_EEC592E0B2B3\\8&A9F9E0&0&EEC592E0B2B3".into(),
+                name: "BT5.0 Mouse".into(),
+                service: "BthLEEnum".into(),
+                battery: Some(80),
+                connected: true,
+            },
+            BtDevNode {
+                container_id: "9701017a-5769-56ae-abdd-810ffc5ee17b".into(),
+                instance_id: "BTHLEDEVICE\\{0000180F-0000-1000-8000-00805F9B34FB}_DEV_VID&0225A7_PID&FA6C_REV&0300_EEC592E0B2B3\\9&8A0101F&0&0014".into(),
+                name: "Battery Service".into(),
+                service: String::new(),
+                battery: None,
+                connected: true,
+            },
+        ];
+        let devices = aggregate_nodes(nodes, 300);
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].vendor_id, 0x25A7);
+        assert_eq!(devices[0].product_id, 0xFA6C);
+        assert_eq!(devices[0].kind, DeviceKind::Mouse);
+        assert_eq!(devices[0].reading.percent, Some(80));
     }
 }

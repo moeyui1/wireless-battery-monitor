@@ -131,11 +131,18 @@ impl MonitorEngine {
 
         let raw_readings = self.reconcile_receiver_slots(batch_results);
         let merged_hid = merge_hid_readings(raw_readings);
-        let bt_snapshots = if include_bluetooth {
+        let mut bt_snapshots = if include_bluetooth {
             read_connected_bluetooth_devices(debug)
         } else {
             Vec::new()
         };
+        self.apply_bluetooth_aliases(&mut bt_snapshots);
+
+        let bt_live_by_id: HashMap<String, u8> = bt_snapshots
+            .iter()
+            .filter(|snap| snap.is_live())
+            .map(|snap| (snap.id.clone(), reading_priority(&snap.reading)))
+            .collect();
         let bt_live_keys: HashSet<(DeviceKind, String)> = bt_snapshots
             .iter()
             .filter(|snap| snap.is_live())
@@ -145,10 +152,19 @@ impl MonitorEngine {
         let mut present_ids: HashSet<String> =
             HashSet::with_capacity(merged_hid.len() + bt_snapshots.len());
         let mut snapshots = Vec::with_capacity(merged_hid.len() + bt_snapshots.len());
+        let mut hid_won_bt_ids: HashSet<String> = HashSet::new();
 
         for (logical_id, spec, reading) in merged_hid {
             present_ids.insert(logical_id.clone());
             let is_live = matches!(reading.status, ReadStatus::Online) && reading.percent.is_some();
+            if let Some(&bt_prio) = bt_live_by_id.get(&logical_id) {
+                if reading_priority(&reading) > bt_prio {
+                    hid_won_bt_ids.insert(logical_id.clone());
+                } else {
+                    self.unresponsive.remove(&logical_id);
+                    continue;
+                }
+            }
             if !is_live && is_superseded_by_live_bluetooth(&spec, &bt_live_keys) {
                 self.unresponsive.remove(&logical_id);
                 continue;
@@ -160,6 +176,9 @@ impl MonitorEngine {
 
         for bt_snap in bt_snapshots {
             present_ids.insert(bt_snap.id.clone());
+            if hid_won_bt_ids.contains(&bt_snap.id) {
+                continue;
+            }
             self.unresponsive.remove(&bt_snap.id);
             if let Some(pct) = bt_snap.reading.percent {
                 self.last_good.insert(bt_snap.id.clone(), (pct, now));
@@ -169,6 +188,19 @@ impl MonitorEngine {
 
         self.prune_absent_devices(&present_ids);
         snapshots
+    }
+
+    fn apply_bluetooth_aliases(&self, bt_snapshots: &mut [DeviceSnapshot]) {
+        for snap in bt_snapshots.iter_mut() {
+            if let Some(spec) = self
+                .registry
+                .find_bluetooth_alias(snap.vendor_id, snap.product_id)
+            {
+                snap.id = spec.logical_id().to_string();
+                snap.name = spec.name.clone();
+                snap.kind = spec.kind;
+            }
+        }
     }
 
     fn reconcile_receiver_slots(
@@ -382,6 +414,8 @@ mod tests {
             kind: DeviceKind::Mouse,
             vendor_id: 0x1532,
             product_id: pid,
+            bluetooth_vendor_id: None,
+            bluetooth_pids: Vec::new(),
             product_contains: None,
             usage_page: Some(0x0001),
             usage: Some(0x0002),
@@ -612,5 +646,27 @@ mod tests {
         let unplugged = engine.reconcile_receiver_slots(Vec::new());
         assert!(unplugged.is_empty());
         assert!(engine.known_receiver_slots.is_empty());
+    }
+
+    #[test]
+    fn maps_redragon_g62_bluetooth_pid_to_shared_logical_group() {
+        let registry = DeviceRegistry::load_default().expect("registry");
+        let engine = MonitorEngine::new(registry);
+        let mut bt = vec![DeviceSnapshot {
+            id: "bt:9701017a".into(),
+            name: "BT5.0 Mouse".into(),
+            kind: DeviceKind::Mouse,
+            vendor_id: 0x25A7,
+            product_id: 0xFA6C,
+            protocol: "bluetooth_pnp".into(),
+            reading: BatteryReading::online(80, ChargeState::Unknown),
+            updated_at: 200,
+            last_good_percent: Some(80),
+            last_good_at: Some(200),
+        }];
+        engine.apply_bluetooth_aliases(&mut bt);
+        assert_eq!(bt[0].id, "redragon-g62");
+        assert_eq!(bt[0].name, "Redragon G62");
+        assert_eq!(bt[0].kind, DeviceKind::Mouse);
     }
 }

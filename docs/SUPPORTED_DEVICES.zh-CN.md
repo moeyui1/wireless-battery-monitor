@@ -68,7 +68,7 @@ Windows 10/11 原生会读取标准 **BLE GATT Battery Service（`0x180F`）** �
 
 | 型号 | 类型 | VID:PID | 接口匹配条件 | 协议族 | 支持能力 | 状态 |
 |---|---|---|---|---|---|---|
-| Redragon G62（2.4G） | 鼠标 | `25A7:FA7C` | `UP=0xFF02 U=0x0002 feat=17`（配合 `UP=0xFF01 in=17`） | `compx_08` | 电量、充电、休眠、`0x55` 字节和校验 | ✅ 真机已验证 |
+| Redragon G62（2.4G / 蓝牙） | 鼠标 | `25A7:FA7C`（2.4G）、`25A7:FA6C`（BLE） | `UP=0xFF02 U=0x0002 feat=17`（配合 `UP=0xFF01 in=17`） | `compx_08` + `bluetooth_pnp` | 电量、充电、`0x03` 实时在线检测、三模自动合并去重 | ✅ 真机已验证 |
 | Redragon G62（有线） | 鼠标 | `25A7:FA7B` | `UP=0xFF02 U=0x0002 feat=17`（配合 `UP=0xFF01 in=17`） | `compx_08` | 电量、充电、与 2.4G 自动合并去重 | 🧪 协议已验证 |
 
 ---
