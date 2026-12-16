@@ -94,12 +94,13 @@ impl MonitorEngine {
                             }
                         };
                     let mode = driver.access_mode(spec);
+                    let aux_mode = driver.aux_access_mode(spec);
                     match Win32HidTransport::open(&item.interface.path, mode) {
                         Ok(mut transport) => {
                             let mut aux_transport = item
                                 .aux_path
                                 .as_deref()
-                                .and_then(|path| Win32HidTransport::open(path, mode).ok());
+                                .and_then(|path| Win32HidTransport::open(path, aux_mode).ok());
                             let aux_ref = aux_transport
                                 .as_mut()
                                 .map(|bus| bus as &mut dyn HidTransport);

@@ -1,0 +1,33 @@
+# Redragon / Compx 17-byte 0x08/0x04 2.4G wireless mice.
+
+[[devices]]
+id = "redragon-g62-24g"
+group = "redragon-g62"
+name = "Redragon G62"
+kind = "mouse"
+vendor_id = 0x25A7
+product_id = 0xFA7C
+usage_page = 0xFF02
+usage = 0x0002
+feature_len = 17
+protocol = "compx_08"
+
+[devices.params]
+mode = "feature_input"
+scale = "percent"
+
+[[devices]]
+id = "redragon-g62-wired"
+group = "redragon-g62"
+name = "Redragon G62"
+kind = "mouse"
+vendor_id = 0x25A7
+product_id = 0xFA7B
+usage_page = 0xFF02
+usage = 0x0002
+feature_len = 17
+protocol = "compx_08"
+
+[devices.params]
+mode = "feature_input"
+scale = "percent"

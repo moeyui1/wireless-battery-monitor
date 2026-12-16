@@ -1,3 +1,4 @@
+pub mod compx_08;
 pub mod generic_frame;
 pub mod logitech_hidpp;
 pub mod mchose_qhw;
@@ -16,6 +17,9 @@ pub struct PolledDevice {
 pub trait ProtocolDriver: Send + Sync {
     fn name(&self) -> &'static str;
     fn access_mode(&self, spec: &DeviceSpec) -> AccessMode;
+    fn aux_access_mode(&self, spec: &DeviceSpec) -> AccessMode {
+        self.access_mode(spec)
+    }
     fn validate_spec(&self, _spec: &DeviceSpec) -> Result<(), String> {
         Ok(())
     }
@@ -46,6 +50,7 @@ const ALL_DRIVERS: &[&'static dyn ProtocolDriver] = &[
     &mchose_qhw::MchoseQhwDriver,
     &logitech_hidpp::LogitechHidppDriver,
     &rongyuan_f7::RongyuanF7Driver,
+    &compx_08::Compx08Driver,
     &generic_frame::GenericFrameDriver,
 ];
 

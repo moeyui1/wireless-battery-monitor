@@ -64,6 +64,13 @@ Windows 10/11 原生会读取标准 **BLE GATT Battery Service（`0x180F`）** �
 |---|---|---|---|---|---|---|
 | ROYALAXE R108（2.4G / 有线） | 键盘 | `3151:4007` | `UP=0xFFFF U=0x0002 feat=65`, `"ROYALAXE R108"` | `rongyuan_f7` | 电量、休眠（`0xF7` 接收器查询 + 有线 `0x82` 回退） | 🧪 协议已验证 |
 
+### Redragon 红龙 / Compx（`devices/redragon.toml`）
+
+| 型号 | 类型 | VID:PID | 接口匹配条件 | 协议族 | 支持能力 | 状态 |
+|---|---|---|---|---|---|---|
+| Redragon G62（2.4G） | 鼠标 | `25A7:FA7C` | `UP=0xFF02 U=0x0002 feat=17`（配合 `UP=0xFF01 in=17`） | `compx_08` | 电量、充电、休眠、`0x55` 字节和校验 | ✅ 真机已验证 |
+| Redragon G62（有线） | 鼠标 | `25A7:FA7B` | `UP=0xFF02 U=0x0002 feat=17`（配合 `UP=0xFF01 in=17`） | `compx_08` | 电量、充电、与 2.4G 自动合并去重 | 🧪 协议已验证 |
+
 ---
 
 ## 列表里没有你的设备？

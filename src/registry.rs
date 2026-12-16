@@ -177,6 +177,8 @@ impl DeviceRegistry {
             if let Some(iface) = interfaces.iter().find(|item| spec.matches(item)) {
                 let aux_path = if spec.protocol == "logitech_hidpp" {
                     find_logitech_short_sibling(iface, interfaces)
+                } else if spec.protocol == "compx_08" && iface.input_len == 0 {
+                    find_compx_input_sibling(iface, interfaces)
                 } else {
                     None
                 };
@@ -189,6 +191,31 @@ impl DeviceRegistry {
         }
         matched
     }
+}
+
+fn find_compx_input_sibling(
+    primary: &HidInterfaceInfo,
+    interfaces: &[HidInterfaceInfo],
+) -> Option<String> {
+    let primary_key = hid_physical_prefix(&primary.path);
+    let mut fallback: Option<String> = None;
+    for candidate in interfaces {
+        if candidate.vendor_id != primary.vendor_id
+            || candidate.product_id != primary.product_id
+            || candidate.usage_page != 0xFF01
+            || candidate.usage != 0x0000
+            || candidate.input_len < 17
+        {
+            continue;
+        }
+        if !primary_key.is_empty() && hid_physical_prefix(&candidate.path) == primary_key {
+            return Some(candidate.path.clone());
+        }
+        if fallback.is_none() {
+            fallback = Some(candidate.path.clone());
+        }
+    }
+    fallback
 }
 
 fn find_logitech_short_sibling(

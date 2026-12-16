@@ -68,6 +68,7 @@ Many brands share OEM chipsets. Check if the scanned interface matches a built-i
 | `046D:*`, `UP=0xFF00 U=0x0002 in=20 out=20` | `logitech_hidpp` | TOML only | Supports `max_slots = 6` + sibling Short `U=0x0001` for multi-device receivers (`0x1004`/`0x1000`/`0x1001` & HID++ 1.0) |
 | `1532:*`, `UP=0x0001 U=0x0002 feat=91` | `razer90` | TOML only | Set `transaction_id` (`0x1F` / `0x3F` / `0xFF`); use `group` if pairing wired + 2.4G PIDs |
 | `3151:*` / `391D:*` / `38A9:*` / `374A:*`, `UP=0xFFFF U=0x0002 feat=65` | `rongyuan_f7` | TOML only | Feature Report `0xF7` status query + wired `0x82` fallback |
+| `25A7:*` / `3554:*`, `UP=0xFF02 U=0x0002 feat=17` (+ `UP=0xFF01 in=17`) or `in=17 out=17` | `compx_08` | TOML only | 17-byte `0x08/0x04` Compx/Areson/Fantech/Redragon protocol with `0x55` sum check (`scale = "percent"` or `"tens"`) |
 | `3837:1015`, `UP=0xFF80 U=0x0001 in=64 out=64` | `mchose_qhw` | TOML only | Add `product_contains` to distinguish models sharing `3837:1015` |
 | Known fixed request/reply frame (optional `sum8`/`xor8` checksum) | `generic_frame` | TOML only | See `devices/TEMPLATE.toml.example` and `docs/ADDING_DEVICES.md` |
 

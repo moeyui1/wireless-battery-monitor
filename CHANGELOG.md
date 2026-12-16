@@ -2,6 +2,16 @@
 
 All notable changes to `wireless-battery-monitor` are documented in this file.
 
+## [v0.3.5] - 2026-12-16
+
+### 中文
+- **新增红龙 Redragon G62 无线鼠标支持（真机已验证）**：新增通用只读 `compx_08` 协议驱动（支持 Compx/Areson 17 字节 `0x08/0x04` 跨集合 Feature + Input 查询与 `0x55` 字节和校验，兼容百分比与十档制两种刻度，支持双模 `group` 自动合并），内置 `Redragon G62`（2.4G `25A7:FA7C` 真机已验证 + 有线 `25A7:FA7B` 自动合并）。
+- **新增中英文 AI Agent 新设备适配与提 PR 指南**：新增 `docs/AGENT_DEVICE_GUIDE.zh-CN.md` 与 `docs/AGENT_DEVICE_GUIDE.md`，提供开箱即用提示词、只读硬件安全红线、未知设备探测流程与 PowerShell 提 PR 模板，方便社区用户直接让自己的 Coding Agent 在本机适配新外设。
+
+### English
+- **Add Redragon G62 wireless mouse support (Hardware Verified)**: Added reusable read-only `compx_08` driver for 17-byte Compx/Areson `0x08/0x04` peripherals (cross-collection Feature + Input support, `0x55` sum checksum validation, `percent` & `tens` scales, dual-mode `group` deduplication) and built-in `Redragon G62` (`25A7:FA7C` hardware-verified + `25A7:FA7B` wired merge).
+- **Add bilingual AI Agent device adaptation & PR playbook**: Added `docs/AGENT_DEVICE_GUIDE.md` and `docs/AGENT_DEVICE_GUIDE.zh-CN.md` with copy-paste prompts, read-only hardware safety rules, unknown-device discovery steps, and a PowerShell PR template.
+
 ## [v0.3.4] - 2026-12-15
 
 ### 中文

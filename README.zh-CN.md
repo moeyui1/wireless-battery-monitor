@@ -36,7 +36,7 @@
 完整设备支持列表与验证状态请查看 **[docs/SUPPORTED_DEVICES.zh-CN.md](docs/SUPPORTED_DEVICES.zh-CN.md)**（[English](docs/SUPPORTED_DEVICES.md)）。
 
 - **蓝牙设备**：Windows「设置 → 蓝牙和其他设备」中能够显示电量的蓝牙鼠标、键盘、耳机（HFP）与手柄均可开箱即用。
-- **2.4G 外设**：已内置 **Razer 雷蛇**（`razer90`，兼容雷云后台并发）、**MCHOSE 迈从**（`mchose_qhw` 与 `generic_frame`）、**Logitech 罗技 LIGHTSPEED / Unifying / Bolt / Nano**（`logitech_hidpp`，支持多槽位自动识别）、**ROYUAN / ROYALAXE 御斧**（`rongyuan_f7`），并提供支持 `sum8`/`xor8` 校验的零代码通用帧驱动 `generic_frame`。
+- **2.4G 外设**：已内置 **Razer 雷蛇**（`razer90`，兼容雷云后台并发）、**MCHOSE 迈从**（`mchose_qhw` 与 `generic_frame`）、**Logitech 罗技 LIGHTSPEED / Unifying / Bolt / Nano**（`logitech_hidpp`，支持多槽位自动识别）、**ROYUAN / ROYALAXE 御斧**（`rongyuan_f7`）、**Redragon 红龙 / Compx**（`compx_08`），并提供支持 `sum8`/`xor8` 校验的零代码通用帧驱动 `generic_frame`。
 
 想为自己的外设添加支持？查看 **[docs/ADDING_DEVICES.zh-CN.md](docs/ADDING_DEVICES.zh-CN.md)**（[English](docs/ADDING_DEVICES.md)）——大多数设备**只需写十几行 TOML，零 Rust 代码**；也可以直接让你的 AI Coding Agent 按照 **[docs/AGENT_DEVICE_GUIDE.zh-CN.md](docs/AGENT_DEVICE_GUIDE.zh-CN.md)**（[English](docs/AGENT_DEVICE_GUIDE.md)）在本机安全探测并提 PR。
 

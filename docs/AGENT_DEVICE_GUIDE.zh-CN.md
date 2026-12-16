@@ -68,6 +68,7 @@ cargo run -- --once --debug
 | `046D:*`, `UP=0xFF00 U=0x0002 in=20 out=20` | `logitech_hidpp` | 仅 TOML | 支持 `max_slots = 6` 多设备接收器（配合 Short `U=0x0001`），覆盖 `0x1004`/`0x1000`/`0x1001` 与 HID++ 1.0 |
 | `1532:*`, `UP=0x0001 U=0x0002 feat=91` | `razer90` | 仅 TOML | 配置 `transaction_id`（`0x1F` / `0x3F` / `0xFF`）；有线+无线双 PID 用 `group` 合并 |
 | `3151:*` / `391D:*` / `38A9:*` / `374A:*`, `UP=0xFFFF U=0x0002 feat=65` | `rongyuan_f7` | 仅 TOML | 65 字节 Feature Report `0xF7` 接收器查询 + 有线 `0x82` 回退 |
+| `25A7:*` / `3554:*`, `UP=0xFF02 U=0x0002 feat=17`（配合 `UP=0xFF01 in=17`）或 `in=17 out=17` | `compx_08` | 仅 TOML | 17 字节 `0x08/0x04` Compx/Areson/红龙协议，`0x55` 字节和校验（`scale = "percent"` 或 `"tens"`） |
 | `3837:1015`, `UP=0xFF80 U=0x0001 in=64 out=64` | `mchose_qhw` | 仅 TOML | 务必配 `product_contains` 区分同 VID:PID 型号 |
 | 已知固定请求/回复帧（可选 `sum8`/`xor8` 校验） | `generic_frame` | 仅 TOML | 详见 `devices/TEMPLATE.toml.example` 与 `docs/ADDING_DEVICES.zh-CN.md` |
 
