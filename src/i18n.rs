@@ -55,8 +55,8 @@ impl Lang {
 
     pub fn empty_hint(self) -> &'static str {
         match self {
-            Self::Zh => "在程序目录打开 PowerShell / 终端，运行以下命令查看本机 HID，再按文档添加到 devices.local.toml：",
-            Self::En => "Open PowerShell / Terminal in the app folder, run the command below to inspect HID devices, then add to devices.local.toml:",
+            Self::Zh => "可右键菜单一键「反馈不支持的设备」，或在终端运行以下命令查看 HID 并添加到 devices.local.toml：",
+            Self::En => "Use right-click → Request Device Support, or run the command below in PowerShell to add via devices.local.toml:",
         }
     }
 
@@ -344,6 +344,13 @@ impl Lang {
         }
     }
 
+    pub fn menu_request_device(self) -> &'static str {
+        match self {
+            Self::Zh => "反馈不支持的设备...",
+            Self::En => "Request Device Support...",
+        }
+    }
+
     pub fn menu_exit(self) -> &'static str {
         match self {
             Self::Zh => "退出",
@@ -444,6 +451,30 @@ impl Lang {
             Self::Zh => format!("当前目录不可直接覆写，已在浏览器打开 {tag} 发布页供手动下载。"),
             Self::En => {
                 format!("Install folder is read-only. Opened {tag} release page in your browser.")
+            }
+        }
+    }
+
+    pub fn notify_device_request_title(self) -> &'static str {
+        match self {
+            Self::Zh => "已复制本机 HID 扫描结果",
+            Self::En => "HID scan output copied",
+        }
+    }
+
+    pub fn notify_device_request_body(self, prefilled: bool) -> &'static str {
+        match (self, prefilled) {
+            (Self::Zh, true) => {
+                "已打开 GitHub 设备申请页并自动填充扫描信息，如有需要也可直接 Ctrl+V 粘贴。"
+            }
+            (Self::Zh, false) => {
+                "已打开 GitHub 设备申请页，请直接在「--scan 扫描输出」输入框中按 Ctrl+V 粘贴。"
+            }
+            (Self::En, true) => {
+                "Opened the GitHub device request form with your scan prefilled (also copied to clipboard)."
+            }
+            (Self::En, false) => {
+                "Opened the GitHub device request form — press Ctrl+V in the --scan output box."
             }
         }
     }

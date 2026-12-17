@@ -47,7 +47,7 @@ const LOGICAL_WIDTH: f32 = 348.0;
 const HEADER_H: f32 = 46.0;
 const FOOTER_H: f32 = 44.0;
 const CARD_H: f32 = 64.0;
-const EMPTY_CARD_H: f32 = 148.0;
+const EMPTY_CARD_H: f32 = 152.0;
 const CARD_GAP: f32 = 8.0;
 const UPDATE_BAR_H: f32 = 38.0;
 const PAD_X: f32 = 14.0;
@@ -677,7 +677,7 @@ fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f3
                 pad_x + 14.0 * s,
                 cursor_y + 38.0 * s,
                 card_w - 28.0 * s,
-                42.0 * s,
+                46.0 * s,
             ),
             11.0 * s,
             false,
@@ -685,7 +685,7 @@ fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f3
             p.text_muted,
         );
         let cmd_x = pad_x + 14.0 * s;
-        let cmd_y = cursor_y + 84.0 * s;
+        let cmd_y = cursor_y + 88.0 * s;
         let cmd_w = card_w - 28.0 * s;
         let cmd_h = 28.0 * s;
         state.scan_cmd_rect = HitRect {
@@ -723,7 +723,7 @@ fn paint_flyout(canvas: &Canvas, state: &mut FlyoutState, width: f32, height: f3
             lang.empty_copy_hint(state.copied_scan_cmd),
             BoxRect::new(
                 pad_x + 14.0 * s,
-                cursor_y + 116.0 * s,
+                cursor_y + 120.0 * s,
                 card_w - 28.0 * s,
                 20.0 * s,
             ),
@@ -1021,7 +1021,7 @@ fn to_wide(text: &str) -> Vec<u16> {
         .collect()
 }
 
-unsafe fn copy_text_to_clipboard(hwnd: HWND, text: &str) -> bool {
+pub(super) unsafe fn copy_text_to_clipboard(hwnd: HWND, text: &str) -> bool {
     let wide = to_wide(text);
     let byte_len = wide.len() * size_of::<u16>();
     if OpenClipboard(hwnd) == 0 {

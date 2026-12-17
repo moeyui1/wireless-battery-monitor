@@ -6,6 +6,8 @@ mod tray;
 
 use crate::autostart;
 use crate::config::{AppConfig, CapsuleAnchor, DeviceSortOrder, DisplayMode};
+use crate::hid::format_hid_scan_report;
+use crate::hid::win32::enumerate_hid;
 use crate::i18n::{Lang, LanguagePref};
 use crate::model::{sort_snapshots, DeviceSnapshot};
 use crate::monitor::{AlertEvent, MonitorEngine};
@@ -29,8 +31,9 @@ use tray::{
     TrayIcon, CMD_CHECK_OR_APPLY_UPDATE, CMD_EXIT, CMD_INTERVAL_120, CMD_INTERVAL_300,
     CMD_INTERVAL_60, CMD_INTERVAL_600, CMD_LANG_AUTO, CMD_LANG_EN, CMD_LANG_ZH,
     CMD_MODE_CAPSULE_LEFT, CMD_MODE_CAPSULE_TRAY, CMD_MODE_TRAY, CMD_OPEN_FLYOUT, CMD_REFRESH_NOW,
-    CMD_RELOAD_CONFIG, CMD_SORT_CATEGORY, CMD_SORT_LOWEST, CMD_TOGGLE_AUTOSTART,
-    CMD_TOGGLE_AUTO_UPDATE, CMD_TOGGLE_BLUETOOTH, CMD_TOGGLE_NOTIFY, CMD_TOGGLE_PAUSE_FULLSCREEN,
+    CMD_RELOAD_CONFIG, CMD_REQUEST_DEVICE, CMD_SORT_CATEGORY, CMD_SORT_LOWEST,
+    CMD_TOGGLE_AUTOSTART, CMD_TOGGLE_AUTO_UPDATE, CMD_TOGGLE_BLUETOOTH, CMD_TOGGLE_NOTIFY,
+    CMD_TOGGLE_PAUSE_FULLSCREEN,
 };
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM,
@@ -81,6 +84,9 @@ const PBT_APMRESUMESUSPEND: usize = 0x0007;
 const PBT_APMRESUMEAUTOMATIC: usize = 0x0012;
 const WM_DWMCOLORIZATIONCOLORCHANGED: u32 = 0x0320;
 const FLYOUT_STALE_REFRESH_SECS: u64 = 30;
+const DEVICE_REQUEST_BASE_URL: &str =
+    "https://github.com/moeyui1/wireless-battery-monitor/issues/new?template=device_request.yml";
+const MAX_PREFILL_URL_LEN: usize = 2000;
 
 enum WorkerCmd {
     Poll {
@@ -267,6 +273,21 @@ impl AppController {
         let next = !autostart::is_enabled();
         let _ = autostart::set_enabled(next);
         self.flyout.update(self.build_view_model());
+    }
+
+    fn open_device_support_request(&mut self) {
+        let scan_text = format_hid_scan_report(&enumerate_hid());
+        let copied = unsafe { flyout::copy_text_to_clipboard(self.hwnd, &scan_text) };
+        let (url, prefilled) = build_device_request_url(&scan_text);
+        updater::open_url(&url);
+        if copied {
+            let lang = self.lang();
+            self.show_notification(
+                lang.notify_device_request_title(),
+                lang.notify_device_request_body(prefilled),
+                false,
+            );
+        }
     }
 
     fn reload_device_registry(&mut self) {
@@ -543,6 +564,7 @@ impl AppController {
                 let _ = self.config.save();
             }
             CMD_TOGGLE_AUTOSTART => self.toggle_autostart(),
+            CMD_REQUEST_DEVICE => self.open_device_support_request(),
             CMD_EXIT => unsafe {
                 self.tray.remove();
                 self.pill.destroy();
@@ -1086,5 +1108,53 @@ fn should_pause_scheduled_poll(pause_on_fullscreen: bool) -> bool {
                 state,
                 QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE
             )
+    }
+}
+
+fn build_device_request_url(scan_text: &str) -> (String, bool) {
+    let trimmed = scan_text.trim();
+    if trimmed.is_empty() {
+        return (DEVICE_REQUEST_BASE_URL.to_string(), false);
+    }
+    let encoded = percent_encode_query(trimmed);
+    let candidate = format!("{DEVICE_REQUEST_BASE_URL}&scan={encoded}");
+    if candidate.len() <= MAX_PREFILL_URL_LEN {
+        (candidate, true)
+    } else {
+        (DEVICE_REQUEST_BASE_URL.to_string(), false)
+    }
+}
+
+fn percent_encode_query(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() + 32);
+    for byte in input.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char);
+            }
+            _ => {
+                let _ = std::fmt::Write::write_fmt(&mut out, format_args!("%{byte:02X}"));
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_prefilled_device_request_url_when_short_and_falls_back_when_large() {
+        let short = "VID=0x045E PID=0x07A5 | MFG=\"\" | PROD=\"\"\n  UP=0x000C U=0x0001";
+        let (url, prefilled) = build_device_request_url(short);
+        assert!(prefilled);
+        assert!(url.starts_with(DEVICE_REQUEST_BASE_URL));
+        assert!(url.contains("&scan=VID%3D0x045E"));
+
+        let huge = "VID=0x1234 PID=0x5678\n".repeat(200);
+        let (fallback_url, fallback_prefilled) = build_device_request_url(&huge);
+        assert!(!fallback_prefilled);
+        assert_eq!(fallback_url, DEVICE_REQUEST_BASE_URL);
     }
 }

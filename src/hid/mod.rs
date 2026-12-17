@@ -1,4 +1,6 @@
 use serde::Serialize;
+use std::collections::BTreeMap;
+use std::fmt::Write;
 use std::time::Duration;
 
 #[cfg(windows)]
@@ -23,6 +25,35 @@ pub struct HidInterfaceInfo {
     pub input_len: u16,
     pub output_len: u16,
     pub feature_len: u16,
+}
+
+pub fn format_hid_scan_report(interfaces: &[HidInterfaceInfo]) -> String {
+    let mut grouped: BTreeMap<(u16, u16, String, String), Vec<&HidInterfaceInfo>> = BTreeMap::new();
+    for iface in interfaces {
+        let key = (
+            iface.vendor_id,
+            iface.product_id,
+            iface.manufacturer.clone(),
+            iface.product.clone(),
+        );
+        grouped.entry(key).or_default().push(iface);
+    }
+
+    let mut output = String::new();
+    for ((vid, pid, mfg, prod), list) in grouped {
+        let _ = writeln!(
+            output,
+            "VID=0x{vid:04X} PID=0x{pid:04X} | MFG=\"{mfg}\" | PROD=\"{prod}\""
+        );
+        for item in list {
+            let _ = writeln!(
+                output,
+                "  UP=0x{:04X} U=0x{:04X} in={} out={} feat={}",
+                item.usage_page, item.usage, item.input_len, item.output_len, item.feature_len
+            );
+        }
+    }
+    output
 }
 
 pub trait HidTransport {

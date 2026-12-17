@@ -2,6 +2,16 @@
 
 All notable changes to `wireless-battery-monitor` are documented in this file.
 
+## [v0.3.7] - 2026-12-17
+
+### 中文
+- **右键菜单新增「反馈不支持的设备...」一键入口**：点击后自动在后台执行只读 HID 扫描、将完整 `--scan` 输出复制到剪贴板、在默认浏览器打开 GitHub 新设备适配申请表（扫描输出较短时自动预填进表单，过长时弹出气泡提示直接 `Ctrl+V` 粘贴），零命令行门槛即可提交新设备适配请求；同时更新空状态卡片提示文案。
+- **明确记录硬件限制不支持的设备**：在中英文 `docs/SUPPORTED_DEVICES*.md` 新增「已知受硬件限制不支持的设备」章节，明确标注微软 Sculpt Ergonomic 大馒头（`045E:07A5`）因接收器与官方驱动均未暴露电量百分比而暂不支持。
+
+### English
+- **Add one-click "Request Device Support..." entry in right-click menu**: Automatically runs the read-only HID scan in memory, copies the full `--scan` report to the clipboard, opens the GitHub Device Support Request form in the default browser (prefilling the `--scan` box when URL length allows, with a toast hint to press `Ctrl+V` otherwise), and updates the empty-state flyout hint accordingly.
+- **Document known hardware-limited unsupported devices**: Added an explicit "Known Unsupported Devices (Hardware Limitations)" section in both `docs/SUPPORTED_DEVICES.md` and `docs/SUPPORTED_DEVICES.zh-CN.md` listing Microsoft Sculpt Ergonomic (`045E:07A5`).
+
 ## [v0.3.6] - 2026-12-16
 
 ### 中文

@@ -73,6 +73,16 @@ Windows 10/11 原生会读取标准 **BLE GATT Battery Service（`0x180F`）** �
 
 ---
 
+## 已知受硬件限制不支持的设备
+
+以下无线外设已经过真机排查，因接收器硬件/固件未通过 USB HID 暴露可读的电量百分比数据，**明确不支持**：
+
+| 型号 | VID:PID | 不支持原因 |
+|---|---|---|
+| 微软 Sculpt Ergonomic 鼠标 / 2.4 GHz Transceiver v9.0（大馒头） | `045E:07A5` | 微软官方软件（Mouse and Keyboard Center）与 Windows 系统属性（`System.Devices.BatteryLife`）均无任何电量显示；`MI_02 COL01` 的 `0x21` / `0x28` 报文仅包含无线连接状态位（`0x10`），不提供电量百分比。 |
+
+---
+
 ## 列表里没有你的设备？
 
 1. 先运行 `.\wireless-battery-monitor.exe --scan | Out-Host` 查看设备的 `VID:PID` 和 HID 接口信息。

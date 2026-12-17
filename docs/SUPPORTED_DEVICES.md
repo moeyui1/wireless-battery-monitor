@@ -73,6 +73,16 @@ Windows 10/11 natively reads battery levels for standard **BLE GATT Battery Serv
 
 ---
 
+## Known Unsupported Devices (Hardware Limitations)
+
+The following wireless peripherals have been investigated on real hardware and are **explicitly not supported** because their receivers do not expose readable battery percentage data over USB HID:
+
+| Model | VID:PID | Reason |
+|---|---|---|
+| Microsoft Sculpt Ergonomic Mouse / 2.4 GHz Transceiver v9.0 | `045E:07A5` | Neither Microsoft Mouse and Keyboard Center nor Windows PnP (`System.Devices.BatteryLife`) reports a battery level; vendor HID reports `0x21` / `0x28` on `MI_02 COL01` only expose a wireless link-status bit (`0x10`), not a battery percentage. |
+
+---
+
 ## Don't See Your Device?
 
 1. Run `.\wireless-battery-monitor.exe --scan | Out-Host` to inspect its `VID:PID` and HID interfaces.

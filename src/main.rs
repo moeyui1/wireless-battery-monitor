@@ -14,12 +14,12 @@ mod ui;
 mod updater;
 
 use crate::config::AppConfig;
+use crate::hid::format_hid_scan_report;
 use crate::hid::win32::enumerate_hid;
 use crate::i18n::Lang;
 use crate::model::sort_snapshots;
 use crate::monitor::MonitorEngine;
 use crate::registry::DeviceRegistry;
-use std::collections::BTreeMap;
 
 #[cfg(windows)]
 fn attach_parent_console_if_needed() {
@@ -165,26 +165,7 @@ fn run_scan(as_json: bool) {
         return;
     }
 
-    let mut grouped: BTreeMap<(u16, u16, String, String), Vec<_>> = BTreeMap::new();
-    for iface in interfaces {
-        let key = (
-            iface.vendor_id,
-            iface.product_id,
-            iface.manufacturer.clone(),
-            iface.product.clone(),
-        );
-        grouped.entry(key).or_default().push(iface);
-    }
-
-    for ((vid, pid, mfg, prod), list) in grouped {
-        println!("VID=0x{vid:04X} PID=0x{pid:04X} | MFG=\"{mfg}\" | PROD=\"{prod}\"");
-        for item in list {
-            println!(
-                "  UP=0x{:04X} U=0x{:04X} in={} out={} feat={}",
-                item.usage_page, item.usage, item.input_len, item.output_len, item.feature_len
-            );
-        }
-    }
+    print!("{}", format_hid_scan_report(&interfaces));
 }
 
 fn run_once(as_json: bool, debug: bool, include_bluetooth: bool) {

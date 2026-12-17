@@ -43,6 +43,7 @@ pub const CMD_TOGGLE_AUTOSTART: u32 = 1021;
 pub const CMD_TOGGLE_PAUSE_FULLSCREEN: u32 = 1022;
 pub const CMD_TOGGLE_BLUETOOTH: u32 = 1023;
 pub const CMD_TOGGLE_AUTO_UPDATE: u32 = 1024;
+pub const CMD_REQUEST_DEVICE: u32 = 1029;
 pub const CMD_EXIT: u32 = 1099;
 
 #[derive(PartialEq, Eq)]
@@ -363,6 +364,7 @@ impl TrayIcon {
                 autostart_on,
             );
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
+            append_item(menu, CMD_REQUEST_DEVICE, lang.menu_request_device(), false);
             append_item(menu, CMD_EXIT, lang.menu_exit(), false);
 
             let mut pt: POINT = zeroed();
