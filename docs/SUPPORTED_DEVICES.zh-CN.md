@@ -80,6 +80,7 @@ Windows 10/11 原生会读取标准 **BLE GATT Battery Service（`0x180F`）** �
 | 型号 | VID:PID | 不支持原因 |
 |---|---|---|
 | 微软 Sculpt Ergonomic 鼠标 / 2.4 GHz Transceiver v9.0（大馒头） | `045E:07A5` | 微软官方软件（Mouse and Keyboard Center）与 Windows 系统属性（`System.Devices.BatteryLife`）均无任何电量显示；`MI_02 COL01` 的 `0x21` / `0x28` 报文仅包含无线连接状态位（`0x10`），不提供电量百分比。 |
+| 飞智八爪鱼 4（Flydigi APEX 4，2.4G XInput 模式） | `045E:028E` | XInput 模式下接收器绑定到系统标准 Xbox 360 驱动（`xusb22.sys`），不暴露厂商 HID 通道（`UP=0xFFA0`），且系统 `XInputGetBatteryInformation` 仅返回写死的 `Wired / Full` 占位值；该模式下读取电量依赖飞智私有内核过滤驱动及常驻空间站后台服务。 |
 
 ---
 

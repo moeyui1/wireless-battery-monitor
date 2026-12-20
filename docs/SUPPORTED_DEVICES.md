@@ -80,6 +80,7 @@ The following wireless peripherals have been investigated on real hardware and a
 | Model | VID:PID | Reason |
 |---|---|---|
 | Microsoft Sculpt Ergonomic Mouse / 2.4 GHz Transceiver v9.0 | `045E:07A5` | Neither Microsoft Mouse and Keyboard Center nor Windows PnP (`System.Devices.BatteryLife`) reports a battery level; vendor HID reports `0x21` / `0x28` on `MI_02 COL01` only expose a wireless link-status bit (`0x10`), not a battery percentage. |
+| Flydigi APEX 4 (2.4G XInput mode) | `045E:028E` | In XInput mode the receiver binds to Windows' standard Xbox 360 driver (`xusb22.sys`) with no vendor HID collection (`UP=0xFFA0`), and `XInputGetBatteryInformation` returns a hardcoded `Wired / Full` placeholder; reading battery in XInput mode requires Flydigi's proprietary kernel filter driver / Space Station background service. |
 
 ---
 
