@@ -76,6 +76,7 @@ const TIMER_POLL_ID: usize = 1;
 const TIMER_DEVICE_DEBOUNCE_ID: usize = 2;
 const TIMER_TEMP_TRAY_ID: usize = 3;
 const TIMER_PILL_SYNC_ID: usize = 4;
+const TIMER_PILL_WATCHDOG_ID: usize = 5;
 const DBT_DEVNODES_CHANGED: usize = 0x0007;
 const DBT_DEVICEARRIVAL: usize = 0x8000;
 const DBT_DEVICEREMOVECOMPLETE: usize = 0x8004;
@@ -629,7 +630,7 @@ impl Drop for SingleInstanceGuard {
     }
 }
 
-pub fn run_tray_app(debug: bool) -> Result<(), String> {
+pub fn run_tray_app(debug: bool, autostart_launch: bool) -> Result<(), String> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
@@ -644,7 +645,9 @@ pub fn run_tray_app(debug: bool) -> Result<(), String> {
             return Err("CreateMutexW(single_instance) failed".to_string());
         }
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            PostMessageW(HWND_BROADCAST, msg_activate, 0, 0);
+            if !autostart_launch {
+                PostMessageW(HWND_BROADCAST, msg_activate, 0, 0);
+            }
             CloseHandle(handle);
             return Ok(());
         }
@@ -812,6 +815,7 @@ pub fn run_tray_app(debug: bool) -> Result<(), String> {
     controller.trigger_poll(true);
     unsafe {
         SetTimer(hwnd, TIMER_POLL_ID, poll_ms, None);
+        SetTimer(hwnd, TIMER_PILL_WATCHDOG_ID, 1500, None);
     }
 
     unsafe {
@@ -904,6 +908,7 @@ unsafe extern "system" fn controller_wndproc(
         KillTimer(hwnd, TIMER_DEVICE_DEBOUNCE_ID);
         KillTimer(hwnd, TIMER_TEMP_TRAY_ID);
         KillTimer(hwnd, TIMER_PILL_SYNC_ID);
+        KillTimer(hwnd, TIMER_PILL_WATCHDOG_ID);
         PostQuitMessage(0);
         return 0;
     }
@@ -953,6 +958,7 @@ unsafe extern "system" fn controller_wndproc(
             if !ctrl.context_menu_open {
                 let status = ctrl.pill.sync(false);
                 ctrl.reconcile_pill_status(status);
+                SetTimer(hwnd, TIMER_PILL_SYNC_ID, 120, None);
             }
             if ctrl.missed_poll_while_paused
                 && !should_pause_scheduled_poll(ctrl.config.pause_on_fullscreen)
@@ -1033,6 +1039,12 @@ unsafe extern "system" fn controller_wndproc(
                     let status = ctrl.pill.sync(false);
                     ctrl.reconcile_pill_status(status);
                 }
+            } else if wparam == TIMER_PILL_WATCHDOG_ID
+                && !ctrl.context_menu_open
+                && ctrl.config.display_mode == DisplayMode::Capsule
+            {
+                let status = ctrl.pill.ensure_above_taskbar();
+                ctrl.reconcile_pill_status(status);
             }
             0
         }

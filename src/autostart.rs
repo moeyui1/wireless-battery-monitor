@@ -107,6 +107,8 @@ mod imp {
             std::mem::transmute(*sl_vtable.add(7));
         let set_working_dir: extern "system" fn(*mut c_void, PCWSTR) -> HRESULT =
             std::mem::transmute(*sl_vtable.add(9));
+        let set_arguments: extern "system" fn(*mut c_void, PCWSTR) -> HRESULT =
+            std::mem::transmute(*sl_vtable.add(11));
         let set_icon_loc: extern "system" fn(*mut c_void, PCWSTR, i32) -> HRESULT =
             std::mem::transmute(*sl_vtable.add(17));
         let set_path: extern "system" fn(*mut c_void, PCWSTR) -> HRESULT =
@@ -115,8 +117,10 @@ mod imp {
         let exe_str = target_exe.to_string_lossy();
         let exe_w = to_wide(&exe_str);
         let desc_w = to_wide("Wireless Battery Monitor");
+        let args_w = to_wide("--autostart");
         let hr_path = set_path(shell_link, exe_w.as_ptr());
         let _ = set_description(shell_link, desc_w.as_ptr());
+        let _ = set_arguments(shell_link, args_w.as_ptr());
         let _ = set_icon_loc(shell_link, exe_w.as_ptr(), 0);
         if let Some(dir) = target_exe.parent() {
             let dir_w = to_wide(&dir.to_string_lossy());
@@ -166,6 +170,15 @@ mod tests {
         create_shortcut(&tmp, &exe).expect("create_shortcut");
         let meta = std::fs::metadata(&tmp).expect("shortcut exists");
         assert!(meta.len() > 64);
+        let raw = std::fs::read(&tmp).expect("read lnk");
+        let needle_u16: Vec<u8> = "--autostart"
+            .encode_utf16()
+            .flat_map(|unit| unit.to_le_bytes())
+            .collect();
+        assert!(
+            raw.windows(needle_u16.len()).any(|win| win == needle_u16),
+            "shortcut should contain --autostart argument"
+        );
         let _ = std::fs::remove_file(&tmp);
     }
 }

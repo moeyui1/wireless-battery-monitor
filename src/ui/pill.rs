@@ -182,6 +182,27 @@ impl TaskbarPillWindow {
         unsafe { sync_pill_inner(self.hwnd, &mut self.state, force_redraw) }
     }
 
+    pub fn ensure_above_taskbar(&mut self) -> PillStatus {
+        unsafe {
+            if !self.state.enabled {
+                return PillStatus::HiddenTemporarily;
+            }
+            if is_fullscreen_or_locked() {
+                if IsWindowVisible(self.hwnd) != 0 {
+                    ShowWindow(self.hwnd, SW_HIDE);
+                }
+                return PillStatus::HiddenTemporarily;
+            }
+            if IsWindowVisible(self.hwnd) != 0 {
+                let tray_wnd = FindWindowW(to_wide("Shell_TrayWnd").as_ptr(), null());
+                if !tray_wnd.is_null() && is_window_above(self.hwnd, tray_wnd) {
+                    return PillStatus::Visible;
+                }
+            }
+            sync_pill_inner(self.hwnd, &mut self.state, false)
+        }
+    }
+
     pub fn destroy(&mut self) {
         unsafe {
             if !self.hwnd.is_null() {
@@ -251,25 +272,76 @@ unsafe fn sync_pill_inner(hwnd: HWND, state: &mut PillState, force_redraw: bool)
     PillStatus::Visible
 }
 
+unsafe fn is_window_above(target: HWND, reference: HWND) -> bool {
+    let mut cursor = GetWindow(reference, GW_HWNDPREV);
+    let mut steps = 0u32;
+    while !cursor.is_null() && steps < 64 {
+        if cursor == target {
+            return true;
+        }
+        cursor = GetWindow(cursor, GW_HWNDPREV);
+        steps += 1;
+    }
+    false
+}
+
+unsafe fn find_visible_popup_menu() -> HWND {
+    let menu = FindWindowW(to_wide("#32768").as_ptr(), null());
+    if !menu.is_null() && IsWindowVisible(menu) != 0 {
+        menu
+    } else {
+        null_mut()
+    }
+}
+
 unsafe fn place_pill_above_taskbar(pill_hwnd: HWND, tray_wnd: HWND) {
-    let prev_wnd = GetWindow(tray_wnd, GW_HWNDPREV);
-    if prev_wnd == pill_hwnd {
+    if is_window_above(pill_hwnd, tray_wnd) {
         return;
     }
-    let insert_after = if prev_wnd.is_null() {
-        HWND_TOPMOST
-    } else {
-        prev_wnd
-    };
-    SetWindowPos(
-        pill_hwnd,
-        insert_after,
-        0,
-        0,
-        0,
-        0,
-        SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
-    );
+
+    let menu_wnd = find_visible_popup_menu();
+    if !menu_wnd.is_null() {
+        SetWindowPos(
+            pill_hwnd,
+            menu_wnd,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+        );
+        if is_window_above(pill_hwnd, tray_wnd) {
+            return;
+        }
+    }
+
+    let prev_wnd = GetWindow(tray_wnd, GW_HWNDPREV);
+    if !prev_wnd.is_null() {
+        SetWindowPos(
+            pill_hwnd,
+            prev_wnd,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+        );
+        if is_window_above(pill_hwnd, tray_wnd) {
+            return;
+        }
+    }
+
+    if menu_wnd.is_null() {
+        SetWindowPos(
+            pill_hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+        );
+    }
 }
 
 enum TaskbarPlacement {

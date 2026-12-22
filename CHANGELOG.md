@@ -2,6 +2,16 @@
 
 All notable changes to `wireless-battery-monitor` are documented in this file.
 
+## [v0.3.8] - 2026-12-22
+
+### 中文
+- **修复点击 Windows 开始徽标 / 任务栏时胶囊消失**：修复 Win11 跨 Z-Band（如 `band=16 ForegroundStaging`）导致 `SetWindowPos(pill, prev_wnd)` 静默失效、胶囊被永久压在 `Shell_TrayWnd` 下的问题；先校验胶囊是否仍在任务栏上方，跨 band 失效时安全回退到 `HWND_TOPMOST`（同时严格保留 `#32768` 右键菜单防遮挡），并新增 120ms 前台切换补齐与轻量级看门狗自愈。
+- **开机自启静默常驻胶囊**：为启动文件夹 `.lnk` 快捷方式自动附加 `--autostart` 参数，即使存在新旧重复启动项也不会触发单实例唤醒广播弹出主界面，确保开机后静默常驻任务栏胶囊。
+
+### English
+- **Fix taskbar capsule disappearing when clicking the Windows Start button / taskbar**: Fixed a Windows 11 cross-Z-band issue where `GetWindow(Shell_TrayWnd, GW_HWNDPREV)` returned a higher-band system window (`band=16 ForegroundStaging`), causing `SetWindowPos` to leave the capsule buried behind the taskbar. Now verifies whether the capsule is actually above `Shell_TrayWnd`, safely falls back to `HWND_TOPMOST` while still keeping `#32768` popup menus unobstructed, and adds a 120ms foreground follow-up plus lightweight visibility watchdog.
+- **Silent resident autostart**: Attach `--autostart` to the Startup Folder `.lnk` shortcut and suppress `WbmActivateFlyout` broadcasts on duplicate `--autostart` launches so booting always starts silently in the taskbar capsule instead of popping open the flyout panel.
+
 ## [v0.3.7] - 2026-12-17
 
 ### 中文

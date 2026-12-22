@@ -42,6 +42,7 @@ fn main() {
     let debug = args.iter().any(|arg| arg == "--debug");
     let json = args.iter().any(|arg| arg == "--json");
     let include_bt = !args.iter().any(|arg| arg == "--no-bluetooth");
+    let autostart_launch = args.iter().any(|arg| arg == "--autostart");
     let cli_mode = args.iter().any(|arg| {
         matches!(
             arg.as_str(),
@@ -92,7 +93,7 @@ fn main() {
     }
 
     #[cfg(windows)]
-    if let Err(err) = ui::run_tray_app(debug) {
+    if let Err(err) = ui::run_tray_app(debug, autostart_launch) {
         attach_parent_console_if_needed();
         eprintln!("wireless-battery-monitor failed: {err}");
         std::process::exit(1);
